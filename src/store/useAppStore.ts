@@ -459,6 +459,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
     }));
+    // Remember the last choice for new threads
+    void get().updateSettings({ defaultPermissionMode: permissionMode });
   },
 
   setThreadAgent: async (threadId, agentName) => {
@@ -474,6 +476,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       threads: s.threads.map((t) => (t.id === threadId ? { ...t, modelId } : t)),
     }));
+    void get().updateSettings({ defaultModel: modelId });
     get().showToast(`已切换模型：${modelId}`);
   },
 
@@ -502,6 +505,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         },
       };
     });
+    void get().updateSettings({ defaultEffortLevel: effortLevel });
     get().showToast(`已切换思考强度：${labels[effortLevel] || effortLevel}`);
   },
 

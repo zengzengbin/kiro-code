@@ -255,6 +255,7 @@ export const Sidebar: React.FC = () => {
                                   onChange={(e) => setEditingTitle(e.target.value)}
                                   onBlur={() => void commitRename()}
                                   onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing) return;
                                     if (e.key === 'Enter') void commitRename();
                                     if (e.key === 'Escape') setEditingThreadId(null);
                                   }}

@@ -213,6 +213,17 @@ export class AcpSessionManager {
             if (rt && rt.running) {
               rt.running = false;
               this.finalizeActiveAssistant(thread.id);
+              if (code && code !== 0) {
+                const sysItem: TimelineItem = {
+                  id: crypto.randomUUID(),
+                  kind: 'system',
+                  level: 'error',
+                  text: `kiro-cli acp 异常退出（code=${code}），本轮已中断；直接再次发送即可自动重连。`,
+                  createdAt: Date.now(),
+                };
+                this.store.upsertTimelineItem(thread.id, sysItem);
+                this.emit({ threadId: thread.id, type: 'timeline_upsert', payload: sysItem });
+              }
               this.setThreadStatus(
                 thread.id,
                 code && code !== 0 ? 'error' : 'idle',

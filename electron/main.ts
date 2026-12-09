@@ -348,23 +348,66 @@ function sendToRenderer(channel: string, payload: unknown): void {
   }
 }
 
+interface WindowState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+function getWindowStatePath(): string {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+/** Last window bounds, only if they still fit on a connected display. */
+function loadWindowState(): WindowState | null {
+  try {
+    const s = JSON.parse(fs.readFileSync(getWindowStatePath(), 'utf8')) as WindowState;
+    if (![s.x, s.y, s.width, s.height].every(Number.isFinite)) return null;
+    const area = screen.getDisplayMatching({ x: s.x, y: s.y, width: s.width, height: s.height }).workArea;
+    const visible =
+      s.x + 100 <= area.x + area.width && s.x + s.width - 100 >= area.x && s.y >= area.y - 10 && s.y + 40 <= area.y + area.height;
+    if (!visible) return null;
+    return { ...s, width: Math.min(s.width, area.width), height: Math.min(s.height, area.height) };
+  } catch {
+    return null;
+  }
+}
+
+function saveWindowState(win: BrowserWindow): void {
+  try {
+    const b = win.getNormalBounds();
+    const state: WindowState = { ...b, maximized: win.isMaximized() };
+    fs.writeFileSync(getWindowStatePath(), JSON.stringify(state), 'utf8');
+  } catch {
+    // non-critical
+  }
+}
+
 function createWindow(): void {
   const iconPath = getAppIconPath();
-  // Open at a moderate size relative to the work area (never full-screen on small/high-DPI laptops)
+  // First launch: moderate size relative to the work area (never full-screen on small/high-DPI laptops);
+  // afterwards restore the user's last size/position.
   const { width: workW, height: workH } = screen.getPrimaryDisplay().workAreaSize;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
-  const winW = Math.min(clamp(Math.round(workW * 0.72), 1000, 1360), workW);
-  const winH = Math.min(clamp(Math.round(workH * 0.8), 660, 860), workH);
+  const saved = loadWindowState();
+  const bounds = saved
+    ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+    : {
+        width: Math.min(clamp(Math.round(workW * 0.72), 1000, 1360), workW),
+        height: Math.min(clamp(Math.round(workH * 0.8), 660, 860), workH),
+        center: true,
+      };
+  const darkTheme = store?.getSettings().theme === 'dark';
   mainWindow = new BrowserWindow({
-    width: winW,
-    height: winH,
-    center: true,
+    ...bounds,
     show: false,
     minWidth: Math.min(900, workW),
     minHeight: Math.min(600, workH),
     frame: false,
     titleBarStyle: 'hidden',
-    backgroundColor: '#f7f7f8',
+    backgroundColor: darkTheme ? '#0e0f12' : '#ffffff',
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -374,7 +417,10 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    if (saved?.maximized) mainWindow?.maximize();
+    mainWindow?.show();
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -390,11 +436,14 @@ function createWindow(): void {
 
   // Clicking top-right Close silently hides to system tray; real quit is from Tray menu
   mainWindow.on('close', (event) => {
+    if (mainWindow) saveWindowState(mainWindow);
     if (!isQuitting) {
       event.preventDefault();
       mainWindow?.hide();
     }
   });
+
+  mainWindow.on('focus', () => mainWindow?.flashFrame(false));
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -622,6 +671,7 @@ function registerIpcHandlers(): void {
         worktreePath,
         agentName: input.agentName || settings.defaultAgent,
         modelId: settings.defaultModel || 'auto',
+        effortLevel: settings.defaultEffortLevel,
         permissionMode: input.permissionMode || settings.defaultPermissionMode,
         status: 'idle',
         createdAt: now,
@@ -774,7 +824,18 @@ if (gotSingleInstanceLock) {
     store = new AppStore();
     // Auto-archive stale inactive threads on startup according to user retention setting (7/14/30 days)
     store.runAutoArchive(store.getSettings().autoArchiveDays);
-    acpManager = new AcpSessionManager(store, (ev) => sendToRenderer('acp:event', ev));
+    acpManager = new AcpSessionManager(store, (ev) => {
+      sendToRenderer('acp:event', ev);
+      // Quietly flash the taskbar (no popup) when a turn ends or Kiro waits for approval while unfocused
+      if (
+        (ev.type === 'turn_complete' || ev.type === 'permission_request') &&
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        !mainWindow.isFocused()
+      ) {
+        mainWindow.flashFrame(true);
+      }
+    });
     terminalManager = new TerminalManager((ev) => sendToRenderer('term:event', ev));
     registerIpcHandlers();
     createWindow();

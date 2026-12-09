@@ -317,6 +317,8 @@ export interface AppSettings {
   kiroBinaryPath: string;
   defaultAgent: string;
   defaultModel: string;
+  /** Last reasoning effort the user picked; applied to new threads */
+  defaultEffortLevel?: string;
   defaultContextLimitTokens?: number;
   autoCompactThresholdPercent: number;
   defaultPermissionMode: PermissionMode;

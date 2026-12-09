@@ -287,7 +287,7 @@ export const DiffPanel: React.FC = () => {
                   value={reviewComment}
                   onChange={(e) => setReviewComment(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSendReviewNote();
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSendReviewNote();
                   }}
                   placeholder={`对 ${selectedFile.path.split('/').pop()} 提审查意见，直接发给 Kiro 修改...`}
                   className="flex-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"

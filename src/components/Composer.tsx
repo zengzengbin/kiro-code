@@ -77,11 +77,75 @@ const SOURCE_BADGE: Record<SlashCommand['source'], { label: string; cls: string 
   builtin: { label: '内置', cls: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]' },
 };
 
+/** Keep ONLY Claude 5.5 series models per user preference (thread-reported metadata wins). */
+function getClaude55Models(globalModels: KiroModelOption[], threadScoped: KiroModelOption[]): KiroModelOption[] {
+  const isClaude55 = (id: string) => /^claude-(opus|sonnet|haiku)-5\.5$/i.test(id);
+  const map = new Map<string, KiroModelOption>();
+  for (const m of globalModels) {
+    if (isClaude55(m.id)) map.set(m.id, m);
+  }
+  for (const m of threadScoped) {
+    if (!isClaude55(m.id)) continue;
+    const prev = map.get(m.id);
+    map.set(m.id, {
+      ...prev,
+      ...m,
+      contextWindowTokens: m.contextWindowTokens ?? prev?.contextWindowTokens,
+      rateMultiplier: m.rateMultiplier ?? prev?.rateMultiplier,
+      rateUnit: m.rateUnit ?? prev?.rateUnit,
+      description: m.description ?? prev?.description,
+      effortLevels:
+        m.effortLevels && m.effortLevels.length > 0
+          ? m.effortLevels
+          : prev?.effortLevels || DEFAULT_EFFORT_LEVELS,
+      defaultEffortLevel: m.defaultEffortLevel ?? prev?.defaultEffortLevel,
+    });
+  }
+  if (map.size === 0) {
+    map.set('claude-opus-5.5', {
+      id: 'claude-opus-5.5',
+      name: 'claude-opus-5.5',
+      contextWindowTokens: 1_000_000,
+      rateMultiplier: 2.0,
+      effortLevels: DEFAULT_EFFORT_LEVELS,
+      defaultEffortLevel: 'medium',
+    });
+    map.set('claude-sonnet-5.5', {
+      id: 'claude-sonnet-5.5',
+      name: 'claude-sonnet-5.5',
+      contextWindowTokens: 1_000_000,
+      rateMultiplier: 1.3,
+      effortLevels: DEFAULT_EFFORT_LEVELS,
+      defaultEffortLevel: 'high',
+    });
+    map.set('claude-haiku-5.5', {
+      id: 'claude-haiku-5.5',
+      name: 'claude-haiku-5.5',
+      contextWindowTokens: 1_000_000,
+      rateMultiplier: 0.06,
+      effortLevels: DEFAULT_EFFORT_LEVELS,
+      defaultEffortLevel: 'medium',
+    });
+  }
+  return Array.from(map.values());
+}
+
 /** Home-page composer: no thread yet; the first send creates a new thread in the active project. */
 const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
   const createThread = useAppStore((s) => s.createThread);
   const sendPrompt = useAppStore((s) => s.sendPrompt);
   const showToast = useAppStore((s) => s.showToast);
+  const settings = useAppStore((s) => s.settings);
+  const globalModels = useAppStore((s) => s.globalModels);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const models = getClaude55Models(globalModels, []);
+  const selectedModel = models.find((m) => m.id === settings.defaultModel) || models[0];
+  const effortOptions =
+    selectedModel?.effortLevels && selectedModel.effortLevels.length > 0 ? selectedModel.effortLevels : DEFAULT_EFFORT_LEVELS;
+  const currentEffort =
+    settings.defaultEffortLevel && effortOptions.includes(settings.defaultEffortLevel)
+      ? settings.defaultEffortLevel
+      : selectedModel?.defaultEffortLevel || effortOptions[0];
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -131,7 +195,58 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
           placeholder="描述要完成的任务，发送后自动新建会话…"
           className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
-        <div className="flex items-center justify-end px-2 pb-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">
+          {/* New-thread defaults: remembered from the last choice */}
+          <div className="flex flex-wrap items-center gap-0.5">
+            <label
+              className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              title="新会话使用的模型"
+            >
+              <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <select
+                value={selectedModel?.id}
+                onChange={(e) => void updateSettings({ defaultModel: e.target.value })}
+                className="max-w-[168px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+              >
+                {models.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                    {formatModelLabel(m)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label
+              className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              title="模型推理思考深度"
+            >
+              <Gauge className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <select
+                value={currentEffort}
+                onChange={(e) => void updateSettings({ defaultEffortLevel: e.target.value })}
+                className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+              >
+                {effortOptions.map((lvl) => (
+                  <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                    {EFFORT_LABELS[lvl] || lvl}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
+              <Shield className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <select
+                value={settings.defaultPermissionMode}
+                onChange={(e) => void updateSettings({ defaultPermissionMode: e.target.value as PermissionMode })}
+                className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+              >
+                {(Object.keys(PERMISSION_LABELS) as PermissionMode[]).map((mode) => (
+                  <option key={mode} value={mode} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                    {PERMISSION_LABELS[mode]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <button
             type="button"
             disabled={!text.trim() || busy}
@@ -295,58 +410,7 @@ export const Composer: React.FC = () => {
   const isRunning = activeThread.status === 'running' || activeThread.status === 'waiting-approval';
   const queue = queues[activeThread.id] || [];
 
-  // Keep ONLY Claude 5.5 series models per user preference
-  const models: KiroModelOption[] = (() => {
-    const isClaude55 = (id: string) => /^claude-(opus|sonnet|haiku)-5\.5$/i.test(id);
-    const map = new Map<string, KiroModelOption>();
-    for (const m of globalModels) {
-      if (isClaude55(m.id)) map.set(m.id, m);
-    }
-    for (const m of threadModels[activeThread.id] || []) {
-      if (!isClaude55(m.id)) continue;
-      const prev = map.get(m.id);
-      map.set(m.id, {
-        ...prev,
-        ...m,
-        contextWindowTokens: m.contextWindowTokens ?? prev?.contextWindowTokens,
-        rateMultiplier: m.rateMultiplier ?? prev?.rateMultiplier,
-        rateUnit: m.rateUnit ?? prev?.rateUnit,
-        description: m.description ?? prev?.description,
-        effortLevels:
-          m.effortLevels && m.effortLevels.length > 0
-            ? m.effortLevels
-            : prev?.effortLevels || DEFAULT_EFFORT_LEVELS,
-        defaultEffortLevel: m.defaultEffortLevel ?? prev?.defaultEffortLevel,
-      });
-    }
-    if (map.size === 0) {
-      map.set('claude-opus-5.5', {
-        id: 'claude-opus-5.5',
-        name: 'claude-opus-5.5',
-        contextWindowTokens: 1_000_000,
-        rateMultiplier: 2.0,
-        effortLevels: DEFAULT_EFFORT_LEVELS,
-        defaultEffortLevel: 'medium',
-      });
-      map.set('claude-sonnet-5.5', {
-        id: 'claude-sonnet-5.5',
-        name: 'claude-sonnet-5.5',
-        contextWindowTokens: 1_000_000,
-        rateMultiplier: 1.3,
-        effortLevels: DEFAULT_EFFORT_LEVELS,
-        defaultEffortLevel: 'high',
-      });
-      map.set('claude-haiku-5.5', {
-        id: 'claude-haiku-5.5',
-        name: 'claude-haiku-5.5',
-        contextWindowTokens: 1_000_000,
-        rateMultiplier: 0.06,
-        effortLevels: DEFAULT_EFFORT_LEVELS,
-        defaultEffortLevel: 'medium',
-      });
-    }
-    return Array.from(map.values());
-  })();
+  const models = getClaude55Models(globalModels, threadModels[activeThread.id] || []);
 
   const selectedModelId =
     activeThread.modelId && /^claude-(opus|sonnet|haiku)-5\.5$/i.test(activeThread.modelId)
