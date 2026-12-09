@@ -46,6 +46,16 @@ interface ManagedTerminal {
   exitPromise: Promise<{ exitCode: number | null }>;
 }
 
+/** session/update kinds that session/load replays from history (dropped to avoid duplicating the timeline) */
+const REPLAYED_HISTORY_UPDATES = new Set([
+  'user_message_chunk',
+  'agent_message_chunk',
+  'agent_thought_chunk',
+  'tool_call',
+  'tool_call_update',
+  'plan',
+]);
+
 export class AcpProcessClient {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
@@ -57,6 +67,11 @@ export class AcpProcessClient {
   private readonly agentName?: string;
   private readonly customArgs?: string[];
   private readonly callbacks: AcpClientCallbacks;
+  /** Previous ACP session to resume via session/load (keeps conversation context across respawns) */
+  private resumeSessionId?: string;
+  /** True while session/load replays history; replayed turns are already in our own timeline */
+  private replayingHistory = false;
+  public resumedSession = false;
   public sessionId: string | null = null;
   public initializeResult: Record<string, unknown> | null = null;
   public sessionNewResult: Record<string, unknown> | null = null;
@@ -66,12 +81,14 @@ export class AcpProcessClient {
     cwd: string;
     agentName?: string;
     customArgs?: string[];
+    resumeSessionId?: string;
     callbacks: AcpClientCallbacks;
   }) {
     this.binaryPath = options.binaryPath;
     this.cwd = options.cwd;
     this.agentName = options.agentName;
     this.customArgs = options.customArgs;
+    this.resumeSessionId = options.resumeSessionId;
     this.callbacks = options.callbacks;
   }
 
@@ -87,7 +104,8 @@ export class AcpProcessClient {
       if (this.agentName && this.agentName !== 'kiro_default') {
         args.push('--agent', this.agentName);
       } else {
-        args.push('--workspace-trust', 'trusted');
+        // kiro-cli 3.10 no longer defaults to the v3 engine and rejects --workspace-trust without it
+        args.push('--agent-engine', 'v3', '--workspace-trust', 'trusted');
       }
     }
 
@@ -151,7 +169,30 @@ export class AcpProcessClient {
     })) as Record<string, unknown>;
     this.initializeResult = initRes;
 
-    // Step 2: Create session
+    // Step 2a: Resume the previous session when the agent supports it (context survives respawn/restart)
+    const caps = initRes?.agentCapabilities as { loadSession?: boolean } | undefined;
+    const resumeId = this.resumeSessionId;
+    this.resumeSessionId = undefined;
+    if (resumeId && caps?.loadSession) {
+      this.replayingHistory = true;
+      try {
+        const loadRes = (await this.sendRequest('session/load', {
+          sessionId: resumeId,
+          cwd: this.cwd,
+          mcpServers: [],
+        })) as Record<string, unknown>;
+        this.sessionNewResult = loadRes || {};
+        this.sessionId = resumeId;
+        this.resumedSession = true;
+        return;
+      } catch {
+        // Session no longer exists on the agent side: fall back to a fresh session
+      } finally {
+        this.replayingHistory = false;
+      }
+    }
+
+    // Step 2b: Create session
     const sessionRes = (await this.sendRequest('session/new', {
       cwd: this.cwd,
       mcpServers: [],
@@ -328,6 +369,8 @@ export class AcpProcessClient {
       const method = msg.method as string;
       const params = (msg.params || {}) as Record<string, unknown>;
       if (method === 'session/update') {
+        const kind = (params.update as { sessionUpdate?: string } | undefined)?.sessionUpdate || '';
+        if (this.replayingHistory && REPLAYED_HISTORY_UPDATES.has(kind)) return;
         this.callbacks.onSessionUpdate(params);
       }
       return;

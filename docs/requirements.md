@@ -41,7 +41,7 @@
 ### 假设
 
 - 用户日常使用 Windows 11 x64，登录方式以 Google / GitHub / AWS Builder ID 或 Pro Identity Center 为主。
-- Kiro CLI 3.x 默认 v3 ACP 引擎可持续兼容标准 JSON-RPC 2.0 `session/update` 与 `session/request_permission`。
+- Kiro CLI 3.x 的 v3 ACP 引擎（显式 `--agent-engine v3`）可持续兼容标准 JSON-RPC 2.0 `session/update`、`session/load` 与 `session/request_permission`。
 
 ### 待确认
 

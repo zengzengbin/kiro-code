@@ -4,19 +4,19 @@
 
 ## 已完成
 
-- 启动进首页、右栏默认收起、窗口适中、静默托盘、隐藏智能体选择、左下角显示登录账号 — 证据：提交 `41da72a`
-- 新会话记住上次选的模型/思考强度/权限模式，首页输入框可直接选这三项 — 证据：`src/components/Composer.tsx`、`src/store/useAppStore.ts`，打包版 CDP 读到首页三项选择器
-- 窗口记住上次大小/位置/最大化（首次仍按工作区比例），启动底色随主题 — 证据：`electron/main.ts`，打包版改为 1200×760 后重启恢复一致
-- 侧栏重命名与审查意见框修复中文输入法回车误提交；ACP 异常退出写入时间线提示；回合结束/待审批且窗口未聚焦时任务栏静默闪烁 — 证据：`Sidebar.tsx`、`DiffPanel.tsx`、`electron/acp/manager.ts`
-- 完成全量校验与重打包 — 证据：`npm run typecheck`、`npm test` 7/7、`npm run package:win` 通过
+- 启动进首页、右栏收起、窗口适中并记忆、静默托盘、左下角账号、新会话记住模型/思考/权限 — 证据：提交 `41da72a`、`54023f1`
+- 修复 kiro-cli 3.10 下对话无法启动：主会话与命名进程显式 `--agent-engine v3`（裸传 `--workspace-trust` 退出码 2） — 证据：`electron/acp/client.ts`、`titleGenerator.ts`，打包版实测发送与自动命名正常
+- 进程重启后用 `session/load` 续接上下文并丢弃历史回放；空闲 20 分钟自动回收 kiro-cli 进程 — 证据：`electron/acp/manager.ts`，打包版重启后追问答出暗号且时间线 4 条无重复
+- 接入 `remark-cjk-friendly`，中文标点旁 `**加粗**` 正常渲染 — 证据：`src/utils/markdown.tsx`、`tests/markdown.test.ts`，实机历史会话 0 处残留星号
+- 完成全量校验与重打包 — 证据：`npm run typecheck`、`npm test` 9/9、`npm run package:win` 通过
 
 ## 正在做
 
-- 无（本轮体验优化已完成，等待用户实机体验）
-- 下一步：用户在首页把模型切到常用的 opus 后体验，确认之后新会话自动沿用
+- 无（本轮修复已完成，等待用户实机体验）
+- 下一步：用户实机对话，留意空闲 20 分钟后再发消息约 10s 冷启动是否可接受
 
 ## 待验证
 
 - 实机中文输入法回车（首页、会话、重命名、审查意见）不误发送；上滑阅读时不被拉回底部
-- 【待决策】安装 `remark-cjk-friendly` 修复中文旁 `**加粗**` 显示成星号（新增依赖需用户批准）
+- 空闲回收后续接实测（单测与重启场景已覆盖同一路径，未实等 20 分钟）
 - 【待决策】后续是否继续增强 Worktree 一键合并、Kiro MCP 可视化管理或左右分栏 Diff

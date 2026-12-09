@@ -43,7 +43,12 @@ interface ThreadRuntime {
   autoCompacting: boolean;
   lastAutoCompactAt: number;
   initializingConfig: boolean;
+  /** Last time this runtime started or finished a turn; used to reclaim idle kiro-cli processes */
+  lastActivityAt: number;
 }
+
+/** Idle kiro-cli acp processes are stopped after this; the next message resumes the session via session/load */
+const IDLE_RUNTIME_TTL_MS = 20 * 60 * 1000;
 
 function safeStringify(val: unknown): string | undefined {
   if (val === undefined || val === null) return undefined;
@@ -101,6 +106,20 @@ export class AcpSessionManager {
     this.titleGenerator = new SessionTitleGenerator(() =>
       findKiroBinary(this.store.getSettings().kiroBinaryPath)
     );
+    setInterval(() => this.reapIdleRuntimes(), 60 * 1000).unref();
+  }
+
+  /** Stop kiro-cli processes of threads idle for a while; state (queue/models/usage) stays and the session resumes on next send. */
+  reapIdleRuntimes(now = Date.now(), ttlMs = IDLE_RUNTIME_TTL_MS): string[] {
+    const reaped: string[] = [];
+    for (const [threadId, rt] of this.runtimes.entries()) {
+      if (!rt.client.isAlive || rt.running || rt.autoCompacting || rt.initializingConfig) continue;
+      if (rt.queue.length > 0 || this.getPendingPermissions(threadId).length > 0) continue;
+      if (now - rt.lastActivityAt < ttlMs) continue;
+      rt.client.dispose();
+      reaped.push(threadId);
+    }
+    return reaped;
   }
 
   registerModelCatalog(models: KiroModelOption[]): void {
@@ -191,6 +210,7 @@ export class AcpSessionManager {
         binaryPath,
         cwd: thread.cwd,
         agentName: thread.agentName || this.store.getSettings().defaultAgent,
+        resumeSessionId: (this.store.getThread(thread.id) || thread).acpSessionId,
         callbacks: {
           onSessionUpdate: (params) => this.handleSessionUpdate(thread.id, params),
           onPermissionRequest: (params) => this.handlePermissionRequest(thread.id, params),
@@ -244,6 +264,7 @@ export class AcpSessionManager {
       autoCompacting: false,
       lastAutoCompactAt: 0,
       initializingConfig: true,
+      lastActivityAt: Date.now(),
     };
 
     this.runtimes.set(thread.id, runtime);
@@ -384,12 +405,14 @@ export class AcpSessionManager {
       rt.queue = [];
       this.runtimes.delete(threadId);
     }
+    // /clear must start a brand-new ACP session, not resume the old one
+    this.store.updateThread(threadId, { acpSessionId: undefined });
     this.store.clearTimeline(threadId);
     this.setThreadStatus(threadId, 'idle');
   }
 
   async switchAgent(threadId: string, agentName: string): Promise<void> {
-    this.store.updateThread(threadId, { agentName });
+    this.store.updateThread(threadId, { agentName, acpSessionId: undefined });
     const rt = this.runtimes.get(threadId);
     if (rt) {
       rt.client.dispose();
@@ -728,11 +751,13 @@ export class AcpSessionManager {
 
     runtime.running = true;
     runtime.activeAssistantId = null;
+    runtime.lastActivityAt = Date.now();
 
     try {
       await runtime.client.prompt(text);
       this.finalizeActiveAssistant(threadId);
       runtime.running = false;
+      runtime.lastActivityAt = Date.now();
       this.setThreadStatus(threadId, 'idle');
       this.emit({ threadId, type: 'turn_complete', payload: {} });
       await this.maybeAutoCompact(threadId, runtime);

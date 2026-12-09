@@ -140,4 +140,71 @@ rl.on('line', (line) => {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
+
+  it('resumes via session/load without re-emitting replayed history, and falls back to session/new', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-acp-load-'));
+    const mockServerScript = path.join(tmpDir, 'mock-kiro-acp-load.cjs');
+    fs.writeFileSync(
+      mockServerScript,
+      `
+const readline = require('readline');
+const rl = readline.createInterface({ input: process.stdin });
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+function update(u) { send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-old', update: u } }); }
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === 'session/load') {
+    if (msg.params.sessionId !== 'sess-old') {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'unknown session' } });
+      return;
+    }
+    update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } });
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old answer' } });
+    update({ sessionUpdate: 'available_commands_update', availableCommands: [] });
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-new' } });
+  }
+});
+`,
+      'utf8'
+    );
+
+    const make = (resumeSessionId: string, updates: Array<Record<string, unknown>>) =>
+      new AcpProcessClient({
+        binaryPath: process.execPath,
+        customArgs: [mockServerScript],
+        cwd: tmpDir,
+        resumeSessionId,
+        callbacks: {
+          onSessionUpdate: (p) => updates.push(p),
+          onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
+        },
+      });
+
+    const kinds = (list: Array<Record<string, unknown>>) =>
+      list.map((u) => (u.update as { sessionUpdate?: string }).sessionUpdate);
+
+    const resumedUpdates: Array<Record<string, unknown>> = [];
+    const resumed = make('sess-old', resumedUpdates);
+    const missingUpdates: Array<Record<string, unknown>> = [];
+    const missing = make('sess-gone', missingUpdates);
+    try {
+      await resumed.start();
+      expect(resumed.sessionId).toBe('sess-old');
+      expect(resumed.resumedSession).toBe(true);
+      expect(kinds(resumedUpdates)).toEqual(['available_commands_update']);
+
+      await missing.start();
+      expect(missing.sessionId).toBe('sess-new');
+      expect(missing.resumedSession).toBe(false);
+    } finally {
+      resumed.dispose();
+      missing.dispose();
+      await new Promise((r) => setTimeout(r, 100));
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 });

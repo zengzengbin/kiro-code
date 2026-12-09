@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import hljs from 'highlight.js';
 import { Check, Copy } from 'lucide-react';
@@ -54,7 +55,8 @@ export const MarkdownContent: React.FC<{ content: string }> = React.memo(({ cont
   return (
     <div className="codex-markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        // remark-cjk-friendly: let **加粗** work next to Chinese punctuation (CommonMark flanking rule fix)
+        remarkPlugins={[remarkGfm, remarkCjkFriendly]}
         components={{
           code({ className, children, ...props }) {
             const text = String(children ?? '');

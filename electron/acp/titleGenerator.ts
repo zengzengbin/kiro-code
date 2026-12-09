@@ -148,7 +148,8 @@ export class SessionTitleGenerator {
 
       let child: ChildProcessWithoutNullStreams;
       try {
-        child = spawn(binaryPath, ['acp', '--workspace-trust', 'untrusted'], {
+        // --workspace-trust is v3-only; kiro-cli 3.10 no longer defaults to v3, so pin it explicitly
+        child = spawn(binaryPath, ['acp', '--agent-engine', 'v3', '--workspace-trust', 'untrusted'], {
           cwd: this.scratchDir,
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,

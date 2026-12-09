@@ -40,5 +40,9 @@
    - 新会话的模型、思考强度、权限模式取自 `settings.defaultModel / defaultEffortLevel / defaultPermissionMode`，用户在会话或首页切换时自动回写，即“记住上次选择”。
    - 模型列表按用户约定仅保留 Claude 5.5 系列（`opus`/`sonnet`/`haiku`）；额度同步通过持久化 `persist:kiro-billing` 窗口抓取 `app.kiro.dev` 基础套餐与 Bonus Credits 赠送包，并与 ACP 每轮消耗联动扣减。
 6. **低耗三方模型会话自动命名（仿 `agy-title`）**：
-   - 独立后台进程在空临时目录启动 `kiro-cli acp --workspace-trust untrusted`，优先使用最低倍率三方模型 `qwen3-coder-next`（0.05x）并降级至 `claude-haiku-5.5`（0.06x），强制 `effortLevel: low`，不污染主会话上下文。
+   - 独立后台进程在空临时目录启动 `kiro-cli acp --agent-engine v3 --workspace-trust untrusted`，优先使用最低倍率三方模型 `qwen3-coder-next`（0.05x）并降级至 `claude-haiku-5.5`（0.06x），强制 `effortLevel: low`，不污染主会话上下文。
    - 严格清洗为 `emoji 对象｜目标`（≤22 字），过滤寒暄、达标后稳定不再乱改，手动重命名后加 `titleLocked` 锁防止覆盖。
+7. **ACP 引擎固定 v3 与会话续接**：
+   - kiro-cli 3.10.0 起默认不再是 v3 引擎，且 `--workspace-trust` 仅 v3 支持，裸传会直接退出码 2；主会话与命名进程一律显式传 `--agent-engine v3`。
+   - 进程重启（应用重开、异常退出、空闲回收）时用线程保存的 `acpSessionId` 调 `session/load` 续接上下文，失败回退 `session/new`；加载期间丢弃回放的历史消息/工具更新，避免时间线重复。`/clear` 会清空 `acpSessionId` 以开新会话。
+   - 空闲 20 分钟、无运行/排队/待审批/压缩的会话自动结束 kiro-cli 进程，下次发送约 10s 冷启动后续接。
