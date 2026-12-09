@@ -81,7 +81,17 @@ export const Sidebar: React.FC = () => {
     folderPath: string;
     thread?: Thread;
   } | null>(null);
+  const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pendingDeleteThread) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingDeleteThread(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDeleteThread]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -388,7 +398,7 @@ export const Sidebar: React.FC = () => {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    void deleteThread(thread.id, thread.mode === 'worktree');
+                                    setPendingDeleteThread(thread);
                                   }}
                                   title={thread.mode === 'worktree' ? '删除会话并清理 Worktree' : '删除会话'}
                                   className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-rose-500"
@@ -554,7 +564,7 @@ export const Sidebar: React.FC = () => {
                 onClick={() => {
                   const target = contextMenu.thread!;
                   setContextMenu(null);
-                  void deleteThread(target.id, target.mode === 'worktree');
+                  setPendingDeleteThread(target);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
               >
@@ -563,6 +573,46 @@ export const Sidebar: React.FC = () => {
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {pendingDeleteThread && (
+        <div
+          className="apple-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs dark:bg-black/55"
+          onClick={() => setPendingDeleteThread(null)}
+        >
+          <div
+            className="apple-modal-panel w-full max-w-sm rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              {pendingDeleteThread.mode === 'worktree' ? '确认删除会话并清理 Worktree？' : '确认删除会话？'}
+            </h3>
+            <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+              即将永久删除会话「<span className="font-medium text-[var(--text-primary)]">{pendingDeleteThread.title}</span>」的聊天记录与关联图片附件
+              {pendingDeleteThread.mode === 'worktree' ? '，并清理对应的 Git Worktree 目录' : ''}，此操作无法撤销。
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteThread(null)}
+                className="apple-press rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingDeleteThread;
+                  setPendingDeleteThread(null);
+                  void deleteThread(target.id, target.mode === 'worktree');
+                }}
+                className="apple-press rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-rose-700"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </aside>
