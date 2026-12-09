@@ -177,25 +177,100 @@ function PlanCard({ item }: { item: Extract<TimelineItem, { kind: 'plan' }> }) {
   );
 }
 
+function formatThinkingDuration(ms?: number): string {
+  if (!ms || ms < 100) return '';
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return `${mins}m ${secs}s`;
+}
+
+function getLatestThinkingLine(thinking?: string): string {
+  if (!thinking) return '';
+  const lines = thinking
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return lines[lines.length - 1] || '';
+}
+
 function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assistant' }> }) {
+  // Default collapsed; user click persists explicit open/close preference for this bubble
   const [showThinking, setShowThinking] = useState(false);
+  const [liveElapsedMs, setLiveElapsedMs] = useState<number>(0);
+  const thinkingBodyRef = useRef<HTMLDivElement>(null);
+
+  const hasThinking = Boolean(item.thinking && item.thinking.trim());
+  const isActivelyThinking = Boolean(item.isStreaming && !item.text && hasThinking);
+
+  useEffect(() => {
+    if (!isActivelyThinking) return;
+    const startAt = item.thinkingStartedAt || item.createdAt || Date.now();
+    setLiveElapsedMs(Math.max(100, Date.now() - startAt));
+    const timer = window.setInterval(() => {
+      setLiveElapsedMs(Math.max(100, Date.now() - startAt));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [isActivelyThinking, item.thinkingStartedAt, item.createdAt]);
+
+  useEffect(() => {
+    if (showThinking && isActivelyThinking && thinkingBodyRef.current) {
+      thinkingBodyRef.current.scrollTop = thinkingBodyRef.current.scrollHeight;
+    }
+  }, [showThinking, isActivelyThinking, item.thinking]);
+
+  const durationText = isActivelyThinking
+    ? formatThinkingDuration(liveElapsedMs)
+    : formatThinkingDuration(item.thinkingDurationMs);
+  const latestPreviewLine = isActivelyThinking && !showThinking ? getLatestThinkingLine(item.thinking) : '';
 
   return (
     <div className="my-3 space-y-2">
-      {item.thinking && item.thinking.trim() && (
-        <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70">
+      {hasThinking && (
+        <div className="overflow-hidden rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 transition-colors">
           <button
             type="button"
             onClick={() => setShowThinking((v) => !v)}
             className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            <Brain className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            <span>思考过程</span>
-            {showThinking ? <ChevronDown className="ml-auto h-3.5 w-3.5" /> : <ChevronRight className="ml-auto h-3.5 w-3.5" />}
+            {isActivelyThinking ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" />
+            ) : (
+              <Brain className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+            )}
+            <span className="shrink-0">
+              {isActivelyThinking
+                ? `正在思考${durationText ? ` · ${durationText}` : '…'}`
+                : durationText
+                  ? `已思考 ${durationText}`
+                  : '思考过程'}
+            </span>
+            <span className="ml-auto flex shrink-0 items-center gap-1 text-[10.5px] font-normal text-[var(--text-muted)]">
+              <span>{showThinking ? '收起' : '展开详情'}</span>
+              {showThinking ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </span>
           </button>
+
+          {/* Compact single-line live preview while actively thinking (auto-collapses once reply text starts) */}
+          {latestPreviewLine && (
+            <div
+              onClick={() => setShowThinking(true)}
+              title="点击展开完整思考过程"
+              className="cursor-pointer border-t border-[var(--border-color)]/60 px-3 py-1.5 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+            >
+              <div className="truncate">{latestPreviewLine}</div>
+            </div>
+          )}
+
           {showThinking && (
-            <div className="border-t border-[var(--border-color)] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+            <div
+              ref={thinkingBodyRef}
+              className="max-h-72 overflow-y-auto border-t border-[var(--border-color)] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]"
+            >
               {item.thinking}
+              {isActivelyThinking && (
+                <span className="ml-1 inline-block h-3 w-1 animate-pulse rounded-xs bg-amber-500 align-middle" />
+              )}
             </div>
           )}
         </div>
@@ -208,7 +283,7 @@ function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assist
             <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[var(--text-primary)] align-middle" />
           )}
         </div>
-      ) : item.isStreaming ? (
+      ) : item.isStreaming && !hasThinking ? (
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <span>Kiro 正在思考...</span>

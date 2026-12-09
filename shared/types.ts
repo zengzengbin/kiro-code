@@ -172,6 +172,8 @@ export type TimelineItem =
       kind: 'assistant';
       text: string;
       thinking?: string;
+      thinkingStartedAt?: number;
+      thinkingDurationMs?: number;
       isStreaming?: boolean;
       createdAt: number;
       updatedAt: number;

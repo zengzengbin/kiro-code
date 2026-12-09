@@ -731,13 +731,27 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     if (type === 'timeline_append_text') {
-      const { id, chunk } = payload as { id: string; chunk: string };
+      const { id, chunk, thinkingDurationMs } = payload as {
+        id: string;
+        chunk: string;
+        thinkingDurationMs?: number;
+      };
       set((s) => {
         const list = [...(s.timelines[threadId] || [])];
         const idx = list.findIndex((i) => i.id === id);
         if (idx >= 0 && list[idx].kind === 'assistant') {
           const prev = list[idx] as Extract<TimelineItem, { kind: 'assistant' }>;
-          list[idx] = { ...prev, text: prev.text + chunk, updatedAt: Date.now() };
+          const now = Date.now();
+          const resolvedDuration =
+            thinkingDurationMs ??
+            prev.thinkingDurationMs ??
+            (prev.thinkingStartedAt ? Math.max(100, now - prev.thinkingStartedAt) : undefined);
+          list[idx] = {
+            ...prev,
+            text: prev.text + chunk,
+            ...(resolvedDuration !== undefined ? { thinkingDurationMs: resolvedDuration } : {}),
+            updatedAt: now,
+          };
           return { timelines: { ...s.timelines, [threadId]: list } };
         }
         return s;
@@ -746,13 +760,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     if (type === 'timeline_append_thinking') {
-      const { id, chunk } = payload as { id: string; chunk: string };
+      const { id, chunk, thinkingStartedAt } = payload as {
+        id: string;
+        chunk: string;
+        thinkingStartedAt?: number;
+      };
       set((s) => {
         const list = [...(s.timelines[threadId] || [])];
         const idx = list.findIndex((i) => i.id === id);
         if (idx >= 0 && list[idx].kind === 'assistant') {
           const prev = list[idx] as Extract<TimelineItem, { kind: 'assistant' }>;
-          list[idx] = { ...prev, thinking: (prev.thinking || '') + chunk, updatedAt: Date.now() };
+          const now = Date.now();
+          list[idx] = {
+            ...prev,
+            thinking: (prev.thinking || '') + chunk,
+            thinkingStartedAt: prev.thinkingStartedAt ?? thinkingStartedAt ?? now,
+            updatedAt: now,
+          };
           return { timelines: { ...s.timelines, [threadId]: list } };
         }
         return s;

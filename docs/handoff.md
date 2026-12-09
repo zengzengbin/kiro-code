@@ -4,18 +4,19 @@
 
 ## 已完成
 
-- 完成阶段 4 修复（浮层防遮挡、Junction 25 技能识别、仅留 Claude 5.5、单实例防多开、托盘常驻、官方赠送积分同步） — 证据：提交 `83fa8ff`
 - 全界面统一改称“会话 / 新建会话”并上线仿 `agy-title` 独立低耗模型自动命名与一键重命名 — 证据：提交 `b00610e`
-- 修复 Claude 5.5 全系（含 Haiku 5.5）思考强度不可选问题并消除 ACP 初始化与切模型重置竞态 — 证据：`discovery.ts`、`manager.ts`、`Composer.tsx`、`useAppStore.ts`
-- 补充 Claude 5.5 全系 5 档思考强度单测并完成校验与重新打包 — 证据：`npm run typecheck`、`npm test`（6/6 通过）、`npm run build` 与 `electron-builder` 通过
+- 修复 Claude 5.5 全系（含 Haiku 5.5）思考强度不可选问题并消除 ACP 初始化与切模型重置竞态 — 证据：提交 `d5b310d`
+- 升级官方余额同步为默认后台隐藏窗口静默拉取（仅登录失效时弹窗）并接入启动 2.5s 自动校准与每 4h 定时静默对齐 — 证据：`electron/main.ts`、`src/components/UsageModal.tsx`
+- 升级思考过程流式折叠体验：实时耗时计时、思考中单行滚动预览、正文到达自动收起并保留点击展开详情 — 证据：`src/components/ThreadView.tsx`、`electron/acp/manager.ts`、`src/store/useAppStore.ts`
+- 完成全量校验、单测与 Windows 安装包/便携版重打包 — 证据：`npm run typecheck`、`npm test`（6/6 通过）、`npm run build` 与 `electron-builder` 通过
 
 ## 正在做
 
-- 无（阶段 5 思考强度热修已完成，等待用户实机验收新版 `Kiro Code`）
-- 下一步：用户双击桌面 `Kiro Code` 验证 Opus / Sonnet / Haiku 5.5 思考强度切换、自动命名与赠送积分同步
+- 无（余额静默校准与思考过程流式折叠体验升级已完成，等待用户实机体验）
+- 下一步：用户双击桌面 `Kiro Code` 验证无闪窗静默余额校准与思考过程单行预览/自动收起体验
 
 ## 待验证
 
-- 实机切换 `claude-opus-5.5` / `claude-sonnet-5.5` / `claude-haiku-5.5` 验证 5 档思考强度持久生效
-- 实机发起新会话验证后台自动命名刷新速度与左侧栏 `emoji 对象｜目标` 展示效果
+- 实机重启 `Kiro Code` 验证启动后 2.5s 自动后台静默对齐 `app.kiro.dev` 余额且不弹窗
+- 实机发起对话验证思考过程“正在思考 · Xs + 单行预览 → 正文输出自动收起为已思考 Xs”交互
 - 【待决策】后续是否继续增强 Worktree 一键合并、Kiro MCP 可视化管理或左右分栏 Diff

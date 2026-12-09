@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import type { AppSettings, BonusCreditPool, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
@@ -168,6 +168,174 @@ function parseKiroDashboardText(bodyText: string): {
     resetsOnLabel: resetMatch ? resetMatch[1] : undefined,
     bonusPools,
   };
+}
+
+function isLikelyAuthPage(url: string, bodyText: string): boolean {
+  if (!url || url === 'about:blank') return false;
+  if (!/^https:\/\/app\.kiro\.dev/i.test(url)) return true;
+  if (/^https:\/\/app\.kiro\.dev\/(?:signin|login|auth|oauth)/i.test(url)) return true;
+  const hasDashboard = /covered in plan|estimated usage|bonus credits/i.test(bodyText);
+  if (hasDashboard) return false;
+  return /sign\s+in|log\s+in|continue\s+with\s+(?:google|github)|get\s+started/i.test(bodyText);
+}
+
+async function syncOfficialBilling(options?: { silentOnly?: boolean }): Promise<{
+  synced: boolean;
+  message: string;
+  summary?: ReturnType<AppStore['getUsageSummary']>;
+}> {
+  const silentOnly = Boolean(options?.silentOnly);
+
+  if (billingWindow && !billingWindow.isDestroyed()) {
+    if (!silentOnly) {
+      billingWindow.show();
+      billingWindow.focus();
+      return { synced: false, message: '官方账单同步窗口已打开，请在窗口中完成登录后自动抓取余额。' };
+    }
+    return { synced: false, message: '正在后台静默同步官方余额。' };
+  }
+
+  return new Promise((resolve) => {
+    const iconPath = getAppIconPath();
+    const win = new BrowserWindow({
+      width: 1080,
+      height: 760,
+      show: false,
+      title: 'Kiro 官方余额同步 (app.kiro.dev) — 登录后自动同步',
+      ...(iconPath ? { icon: iconPath } : {}),
+      webPreferences: {
+        partition: 'persist:kiro-billing',
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    billingWindow = win;
+    const startedAt = Date.now();
+    let resolved = false;
+    let windowShown = false;
+
+    const finish = (payload: {
+      synced: boolean;
+      message: string;
+      summary?: ReturnType<AppStore['getUsageSummary']>;
+    }) => {
+      if (resolved) return;
+      resolved = true;
+      clearInterval(pollTimer);
+      resolve(payload);
+    };
+
+    const revealIfInteractive = () => {
+      if (silentOnly || windowShown || win.isDestroyed()) return;
+      windowShown = true;
+      win.show();
+      win.focus();
+    };
+
+    win.webContents.on('did-fail-load', (_e, errorCode) => {
+      // Ignore ERR_ABORTED (-3) triggered by normal OAuth/SPA redirects
+      if (errorCode === -3) return;
+      if (silentOnly) {
+        finish({ synced: false, message: '后台静默校准网络不可达，已跳过。' });
+        if (!win.isDestroyed()) win.close();
+      } else {
+        revealIfInteractive();
+      }
+    });
+
+    const pollTimer = setInterval(async () => {
+      if (win.isDestroyed()) {
+        finish({ synced: false, message: '已关闭官方账单同步窗口。' });
+        return;
+      }
+      const elapsed = Date.now() - startedAt;
+      try {
+        const url = win.webContents.getURL();
+        let bodyText = '';
+        if (/^https:\/\/app\.kiro\.dev/i.test(url)) {
+          bodyText = ((await win.webContents.executeJavaScript(
+            'document.body ? document.body.innerText : ""'
+          )) as string) || '';
+          const parsed = parseKiroDashboardText(bodyText);
+          if (parsed) {
+            store.updateSettings({
+              quotaPlan: {
+                planName: parsed.planName,
+                monthlyCreditLimit: parsed.planLimit,
+                planUsedAtSync: parsed.planUsed,
+                billingCycleStartDay: store.getSettings().quotaPlan.billingCycleStartDay || 1,
+                resetsOnLabel: parsed.resetsOnLabel,
+                bonusPools: parsed.bonusPools,
+                manualBaselineUsed: 0,
+                syncedAt: Date.now(),
+              },
+            });
+            const summary = store.getUsageSummary();
+            sendToRenderer('usage:synced', summary);
+            finish({
+              synced: true,
+              message: windowShown
+                ? `同步成功：${parsed.planName}（剩余总计 ${summary.remainingCredits.toFixed(2)} 积分）`
+                : `已静默同步：${parsed.planName}（剩余总计 ${summary.remainingCredits.toFixed(2)} 积分）`,
+              summary,
+            });
+            if (!windowShown) {
+              if (!win.isDestroyed()) win.close();
+            } else {
+              setTimeout(() => {
+                if (!win.isDestroyed()) win.close();
+              }, 600);
+            }
+            return;
+          }
+        }
+
+        // After brief grace period for silent SSO redirects, detect if login is required
+        if (elapsed >= 2500 && isLikelyAuthPage(url, bodyText)) {
+          if (silentOnly) {
+            finish({ synced: false, message: '后台静默同步跳过：登录态已过期，需手动登录。' });
+            if (!win.isDestroyed()) win.close();
+          } else {
+            revealIfInteractive();
+          }
+          return;
+        }
+
+        // Fallback timeout when page doesn't render expected dashboard text
+        if (elapsed >= 12000 && !windowShown) {
+          if (silentOnly) {
+            finish({ synced: false, message: '后台静默校准超时，已跳过。' });
+            if (!win.isDestroyed()) win.close();
+          } else {
+            revealIfInteractive();
+          }
+        }
+      } catch {
+        // Page may still be navigating
+      }
+    }, 1000);
+
+    win.on('closed', () => {
+      billingWindow = null;
+      finish({ synced: false, message: '已关闭官方账单同步窗口。' });
+    });
+
+    void win.loadURL('https://app.kiro.dev');
+  });
+}
+
+async function maybeRunSilentBillingCalibration(): Promise<void> {
+  if (!store || isQuitting) return;
+  try {
+    const billingSession = session.fromPartition('persist:kiro-billing');
+    const cookies = await billingSession.cookies.get({});
+    if (cookies.length === 0 && !store.getSettings().quotaPlan.syncedAt) {
+      return;
+    }
+    await syncOfficialBilling({ silentOnly: true });
+  } catch {
+    // Non-critical background calibration
+  }
 }
 
 function stripAnsi(input: string): string {
@@ -530,82 +698,7 @@ function registerIpcHandlers(): void {
 
   // Usage & Storage Maintenance
   ipcMain.handle('usage:getSummary', () => store.getUsageSummary());
-  ipcMain.handle('usage:syncOfficial', async () => {
-    if (billingWindow && !billingWindow.isDestroyed()) {
-      billingWindow.focus();
-      return { synced: false, message: '官方账单同步窗口已打开，请在窗口中完成登录后自动抓取余额。' };
-    }
-
-    return new Promise((resolve) => {
-      const iconPath = getAppIconPath();
-      const win = new BrowserWindow({
-        width: 1080,
-        height: 760,
-        title: 'Kiro 官方余额同步 (app.kiro.dev) — 登录后自动同步',
-        ...(iconPath ? { icon: iconPath } : {}),
-        webPreferences: {
-          partition: 'persist:kiro-billing',
-          contextIsolation: true,
-          nodeIntegration: false,
-        },
-      });
-      billingWindow = win;
-      let resolved = false;
-
-      const finish = (payload: { synced: boolean; message: string; summary?: ReturnType<AppStore['getUsageSummary']> }) => {
-        if (resolved) return;
-        resolved = true;
-        clearInterval(pollTimer);
-        resolve(payload);
-      };
-
-      const pollTimer = setInterval(async () => {
-        if (win.isDestroyed()) {
-          finish({ synced: false, message: '已关闭官方账单同步窗口。' });
-          return;
-        }
-        try {
-          const url = win.webContents.getURL();
-          if (!/^https:\/\/app\.kiro\.dev/i.test(url)) return;
-          const text = (await win.webContents.executeJavaScript('document.body ? document.body.innerText : ""')) as string;
-          const parsed = parseKiroDashboardText(text || '');
-          if (parsed) {
-            store.updateSettings({
-              quotaPlan: {
-                planName: parsed.planName,
-                monthlyCreditLimit: parsed.planLimit,
-                planUsedAtSync: parsed.planUsed,
-                billingCycleStartDay: store.getSettings().quotaPlan.billingCycleStartDay || 1,
-                resetsOnLabel: parsed.resetsOnLabel,
-                bonusPools: parsed.bonusPools,
-                manualBaselineUsed: 0,
-                syncedAt: Date.now(),
-              },
-            });
-            const summary = store.getUsageSummary();
-            sendToRenderer('usage:synced', summary);
-            finish({
-              synced: true,
-              message: `同步成功：${parsed.planName}（剩余总计 ${summary.remainingCredits.toFixed(2)} 积分）`,
-              summary,
-            });
-            setTimeout(() => {
-              if (!win.isDestroyed()) win.close();
-            }, 900);
-          }
-        } catch {
-          // Page may still be navigating
-        }
-      }, 1500);
-
-      win.on('closed', () => {
-        billingWindow = null;
-        finish({ synced: false, message: '已关闭官方账单同步窗口。' });
-      });
-
-      void win.loadURL('https://app.kiro.dev');
-    });
-  });
+  ipcMain.handle('usage:syncOfficial', () => syncOfficialBilling({ silentOnly: false }));
   ipcMain.handle('storage:inspectDisk', (_e, retentionDays?: number) =>
     inspectStorageDiskUsage(store, retentionDays)
   );
@@ -685,6 +778,18 @@ if (gotSingleInstanceLock) {
     registerIpcHandlers();
     createWindow();
     createSystemTray();
+
+    // Silent official quota calibration on startup (reuses persist:kiro-billing session; never pops up UI)
+    mainWindow?.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        void maybeRunSilentBillingCalibration();
+      }, 2500).unref();
+    });
+
+    // Periodic silent quota calibration every 4 hours while running in tray
+    setInterval(() => {
+      void maybeRunSilentBillingCalibration();
+    }, 4 * 60 * 60 * 1000).unref();
 
     // Periodic background auto-archive check every 6 hours
     setInterval(() => {

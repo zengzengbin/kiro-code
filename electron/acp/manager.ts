@@ -781,7 +781,16 @@ export class AcpSessionManager {
     const list = this.store.getTimeline(threadId);
     const found = list.find((i) => i.id === rt.activeAssistantId && i.kind === 'assistant');
     if (found && found.kind === 'assistant') {
-      const updated = { ...found, isStreaming: false, updatedAt: Date.now() };
+      const now = Date.now();
+      const thinkingDurationMs =
+        found.thinkingDurationMs ??
+        (found.thinkingStartedAt ? Math.max(100, now - found.thinkingStartedAt) : undefined);
+      const updated = {
+        ...found,
+        isStreaming: false,
+        ...(thinkingDurationMs !== undefined ? { thinkingDurationMs } : {}),
+        updatedAt: now,
+      };
       this.store.upsertTimelineItem(threadId, updated);
       this.emit({ threadId, type: 'timeline_upsert', payload: updated });
     }
@@ -797,13 +806,21 @@ export class AcpSessionManager {
       const chunk = extractTextFromContent(update.content);
       if (!chunk) return;
       const assistant = this.ensureActiveAssistant(threadId);
+      const now = Date.now();
+      if (assistant.thinkingStartedAt && assistant.thinkingDurationMs === undefined) {
+        assistant.thinkingDurationMs = Math.max(100, now - assistant.thinkingStartedAt);
+      }
       assistant.text += chunk;
-      assistant.updatedAt = Date.now();
+      assistant.updatedAt = now;
       this.store.upsertTimelineItem(threadId, assistant);
       this.emit({
         threadId,
         type: 'timeline_append_text',
-        payload: { id: assistant.id, chunk },
+        payload: {
+          id: assistant.id,
+          chunk,
+          thinkingDurationMs: assistant.thinkingDurationMs,
+        },
       });
       return;
     }
@@ -812,13 +829,21 @@ export class AcpSessionManager {
       const chunk = extractTextFromContent(update.content);
       if (!chunk) return;
       const assistant = this.ensureActiveAssistant(threadId);
+      const now = Date.now();
+      if (!assistant.thinkingStartedAt) {
+        assistant.thinkingStartedAt = now;
+      }
       assistant.thinking = (assistant.thinking || '') + chunk;
-      assistant.updatedAt = Date.now();
+      assistant.updatedAt = now;
       this.store.upsertTimelineItem(threadId, assistant);
       this.emit({
         threadId,
         type: 'timeline_append_thinking',
-        payload: { id: assistant.id, chunk },
+        payload: {
+          id: assistant.id,
+          chunk,
+          thinkingStartedAt: assistant.thinkingStartedAt,
+        },
       });
       return;
     }

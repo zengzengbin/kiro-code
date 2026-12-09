@@ -127,7 +127,9 @@ export const UsageModal: React.FC = () => {
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">额度与积分消耗中心</h2>
               <p className="text-[11px] text-[var(--text-muted)]">
                 账号：{kiroEnv?.accountSummary || '未登录'}
-                {usageSummary?.syncedAt ? ` · 上次官方同步 ${fmtTime(usageSummary.syncedAt)}` : ' · 尚未同步官方余额'}
+                {usageSummary?.syncedAt
+                  ? ` · 上次官方同步 ${fmtTime(usageSummary.syncedAt)}（启动自动静默校准）`
+                  : ' · 尚未同步官方余额'}
               </p>
             </div>
           </div>
@@ -136,10 +138,11 @@ export const UsageModal: React.FC = () => {
               type="button"
               disabled={syncing}
               onClick={() => void handleSyncOfficial()}
+              title="后台静默拉取 app.kiro.dev 余额，仅首次或登录过期时弹出登录窗口"
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? '同步中...' : '同步官方实时余额'}</span>
+              <span>{syncing ? '静默同步中...' : '同步官方实时余额'}</span>
             </button>
             <button
               type="button"
