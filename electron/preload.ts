@@ -82,6 +82,7 @@ export interface KiroDesktopApi {
 
   // Usage & Storage Maintenance
   getUsageSummary: () => Promise<UsageSummary>;
+  syncOfficialQuota: () => Promise<{ synced: boolean; message: string; summary?: UsageSummary }>;
   inspectStorageDisk: (retentionDays?: number) => Promise<StorageDiskSummary>;
   runAutoArchiveNow: (days?: number) => Promise<Thread[]>;
   cleanStorage: (options: {
@@ -118,6 +119,8 @@ export interface KiroDesktopApi {
   onThreadEvent: (handler: (event: ThreadStreamEvent) => void) => () => void;
   onTerminalEvent: (handler: (event: TerminalEvent) => void) => () => void;
   onLoginEvent: (handler: (event: KiroLoginEvent) => void) => () => void;
+  onOpenUsageModal: (handler: () => void) => () => void;
+  onUsageSynced: (handler: (summary: UsageSummary) => void) => () => void;
 }
 
 const api: KiroDesktopApi = {
@@ -154,6 +157,7 @@ const api: KiroDesktopApi = {
   resolvePermission: (requestId, optionId) => ipcRenderer.invoke('acp:resolvePermission', requestId, optionId),
 
   getUsageSummary: () => ipcRenderer.invoke('usage:getSummary'),
+  syncOfficialQuota: () => ipcRenderer.invoke('usage:syncOfficial'),
   inspectStorageDisk: (retentionDays) => ipcRenderer.invoke('storage:inspectDisk', retentionDays),
   runAutoArchiveNow: (days) => ipcRenderer.invoke('storage:runAutoArchive', days),
   cleanStorage: (options) => ipcRenderer.invoke('storage:clean', options),
@@ -192,6 +196,16 @@ const api: KiroDesktopApi = {
     const listener = (_event: Electron.IpcRendererEvent, payload: KiroLoginEvent) => handler(payload);
     ipcRenderer.on('kiro:loginEvent', listener);
     return () => ipcRenderer.removeListener('kiro:loginEvent', listener);
+  },
+  onOpenUsageModal: (handler) => {
+    const listener = () => handler();
+    ipcRenderer.on('app:openUsageModal', listener);
+    return () => ipcRenderer.removeListener('app:openUsageModal', listener);
+  },
+  onUsageSynced: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: UsageSummary) => handler(payload);
+    ipcRenderer.on('usage:synced', listener);
+    return () => ipcRenderer.removeListener('usage:synced', listener);
   },
 };
 

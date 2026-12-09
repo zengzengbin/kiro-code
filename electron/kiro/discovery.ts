@@ -130,17 +130,52 @@ export async function inspectKiroEnvironment(customPath?: string): Promise<KiroE
   };
 }
 
+export function isAllowedClaude55Model(modelId: string): boolean {
+  return /^claude-(opus|sonnet|haiku)-5\.5$/i.test(modelId.trim());
+}
+
+const FALLBACK_CLAUDE_55_MODELS: KiroModelOption[] = [
+  {
+    id: 'claude-opus-5.5',
+    name: 'claude-opus-5.5',
+    description: 'Claude Opus 5.5 model with 1M context window',
+    contextWindowTokens: 1_000_000,
+    rateMultiplier: 2.0,
+    rateUnit: 'Credit',
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffortLevel: 'high',
+  },
+  {
+    id: 'claude-sonnet-5.5',
+    name: 'claude-sonnet-5.5',
+    description: 'Claude Sonnet 5.5 model with 1M context window',
+    contextWindowTokens: 1_000_000,
+    rateMultiplier: 1.3,
+    rateUnit: 'Credit',
+    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffortLevel: 'high',
+  },
+  {
+    id: 'claude-haiku-5.5',
+    name: 'claude-haiku-5.5',
+    description: 'Claude Haiku 5.5 model with 1M context window',
+    contextWindowTokens: 1_000_000,
+    rateMultiplier: 0.06,
+    rateUnit: 'Credit',
+  },
+];
+
 export async function listKiroModels(customPath?: string): Promise<{
   models: KiroModelOption[];
   defaultModel: string;
 }> {
   const binaryPath = findKiroBinary(customPath);
   if (!binaryPath) {
-    return { models: [], defaultModel: 'auto' };
+    return { models: FALLBACK_CLAUDE_55_MODELS, defaultModel: 'claude-sonnet-5.5' };
   }
   const res = await runBinary(binaryPath, ['chat', '--list-models', '--format', 'json'], 12000);
   if (!res.ok || !res.stdout) {
-    return { models: [], defaultModel: 'auto' };
+    return { models: FALLBACK_CLAUDE_55_MODELS, defaultModel: 'claude-sonnet-5.5' };
   }
   try {
     const jsonStart = res.stdout.indexOf('{');
@@ -158,7 +193,7 @@ export async function listKiroModels(customPath?: string): Promise<{
     const models: KiroModelOption[] = (parsed.models || [])
       .map((m) => {
         const id = m.model_id || m.model_name || '';
-        const supportsEffort = /claude-(opus|sonnet)-(5|4\.[678])|gpt-5\.6|grok-4\.7|deepseek-3\.2/i.test(id);
+        const supportsEffort = /^claude-(opus|sonnet)-5\.5$/i.test(id);
         return {
           id,
           name: m.model_name || m.model_id || '',
@@ -171,13 +206,13 @@ export async function listKiroModels(customPath?: string): Promise<{
             : {}),
         };
       })
-      .filter((m) => Boolean(m.id));
+      .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
     return {
-      models,
-      defaultModel: parsed.default_model || 'auto',
+      models: models.length > 0 ? models : FALLBACK_CLAUDE_55_MODELS,
+      defaultModel: 'claude-sonnet-5.5',
     };
   } catch {
-    return { models: [], defaultModel: 'auto' };
+    return { models: FALLBACK_CLAUDE_55_MODELS, defaultModel: 'claude-sonnet-5.5' };
   }
 }
 
@@ -204,7 +239,15 @@ function readSkillsFromDir(dir: string, scope: 'user' | 'project'): KiroSkill[] 
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        try {
+          isDir = fs.statSync(fullPath).isDirectory();
+        } catch {
+          isDir = false;
+        }
+      }
+      if (isDir) {
         const skillFile = path.join(fullPath, 'SKILL.md');
         if (fs.existsSync(skillFile)) {
           const content = fs.readFileSync(skillFile, 'utf8');

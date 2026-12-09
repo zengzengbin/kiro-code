@@ -113,11 +113,13 @@ export const TitleBar: React.FC = () => {
           type="button"
           onClick={() => setUsageModalOpen(true)}
           className="flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          title="查看额度、积分消耗与剩余情况"
+          title="查看额度、赠送积分、消耗与剩余情况"
         >
           <Coins className="h-3 w-3 text-amber-500" />
           <span className="font-mono">
-            余 {usageSummary ? usageSummary.remainingCredits.toFixed(1) : settings.quotaPlan.monthlyCreditLimit}
+            {usageSummary?.synced
+              ? `余 ${usageSummary.remainingCredits >= 1000 ? Math.round(usageSummary.remainingCredits).toLocaleString() : usageSummary.remainingCredits.toFixed(1)}`
+              : '查额度'}
           </span>
         </button>
 
@@ -270,7 +272,7 @@ export const TitleBar: React.FC = () => {
           type="button"
           onClick={() => void window.kiroApi.windowClose()}
           className="flex h-7 w-8 items-center justify-center rounded text-[var(--text-secondary)] transition hover:bg-rose-500 hover:text-white"
-          title="关闭"
+          title="最小化到系统托盘（右键托盘图标可退出）"
         >
           <X className="h-3.5 w-3.5" />
         </button>

@@ -125,7 +125,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   kiroBinaryPath: '',
   defaultAgent: 'kiro_default',
-  defaultModel: 'auto',
+  defaultModel: 'claude-sonnet-5.5',
   defaultContextLimitTokens: undefined,
   autoCompactThresholdPercent: 95,
   defaultPermissionMode: 'ask',
@@ -134,9 +134,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoArchiveDays: 14,
   autoCleanLogsDays: 14,
   quotaPlan: {
-    planName: 'Free 免费版',
-    monthlyCreditLimit: 50,
+    planName: '未同步套餐',
+    monthlyCreditLimit: 0,
+    planUsedAtSync: 0,
     billingCycleStartDay: 1,
+    bonusPools: [],
     manualBaselineUsed: 0,
   },
 };

@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import type { AppSettings, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import type { AppSettings, BonusCreditPool, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
   createWorktree,
@@ -25,10 +25,150 @@ import { AppStore } from './storage/store';
 import { TerminalManager } from './terminal/ptyManager';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let billingWindow: BrowserWindow | null = null;
+let isQuitting = false;
+let shownTrayHint = false;
 let store: AppStore;
 let acpManager: AcpSessionManager;
 let terminalManager: TerminalManager;
 let activeLoginProc: ChildProcess | null = null;
+
+// Enforce single instance so double-clicking the desktop shortcut never spawns duplicate apps
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+}
+
+function getAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(__dirname, '../build/icon.ico'),
+    path.join(process.resourcesPath || '', 'build/icon.ico'),
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+function showAndFocusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (!mainWindow.isVisible()) mainWindow.show();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+
+function createSystemTray(): void {
+  if (tray) return;
+  const iconPath = getAppIconPath();
+  const img = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+  tray = new Tray(img);
+  tray.setToolTip('Kiro Code');
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '显示 Kiro Code',
+      click: () => showAndFocusMainWindow(),
+    },
+    {
+      label: '额度与积分中心',
+      click: () => {
+        showAndFocusMainWindow();
+        sendToRenderer('app:openUsageModal', {});
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 Kiro Code',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => showAndFocusMainWindow());
+  tray.on('double-click', () => showAndFocusMainWindow());
+}
+
+function parseKiroDashboardText(bodyText: string): {
+  planName: string;
+  planUsed: number;
+  planLimit: number;
+  resetsOnLabel?: string;
+  bonusPools: BonusCreditPool[];
+} | null {
+  const planMatch = bodyText.match(/([\d,.]+)\s*used\s*\/\s*([\d,.]+)\s*covered in plan/i);
+  const bonusRegex = /([^\n]*?(?:bonus|add-on|trial)[^\n]*?)\s+([\d,.]+)\s*\/\s*([\d,.]+)\s*used(?:\s*\((\d+)\s*days?\s*left\))?/gi;
+  const bonusPools: BonusCreditPool[] = [];
+
+  // Also scan line-by-line pairs where label is on same line or previous line
+  const lines = bodyText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(/^([\d,.]+)\s*\/\s*([\d,.]+)\s*used(?:\s*\((\d+)\s*days?\s*left\))?$/i);
+    if (m) {
+      const label = i > 0 ? lines[i - 1] : 'Bonus credits';
+      if (!/covered in plan/i.test(label)) {
+        bonusPools.push({
+          name: label.replace(/^[^\w\u4e00-\u9fa5]+/, '').trim() || 'Bonus credits',
+          used: Number.parseFloat(m[1].replace(/,/g, '')) || 0,
+          limit: Number.parseFloat(m[2].replace(/,/g, '')) || 0,
+          daysLeft: m[3] ? Number.parseInt(m[3], 10) : undefined,
+        });
+      }
+      continue;
+    }
+    const inline = line.match(/^(.*?)\s+([\d,.]+)\s*\/\s*([\d,.]+)\s*used(?:\s*\((\d+)\s*days?\s*left\))?$/i);
+    if (inline && !/covered in plan/i.test(line)) {
+      const label = inline[1].replace(/^[^\w\u4e00-\u9fa5]+/, '').trim();
+      if (label && /bonus|add-on|trial|credit|re:invent/i.test(label)) {
+        bonusPools.push({
+          name: label,
+          used: Number.parseFloat(inline[2].replace(/,/g, '')) || 0,
+          limit: Number.parseFloat(inline[3].replace(/,/g, '')) || 0,
+          daysLeft: inline[4] ? Number.parseInt(inline[4], 10) : undefined,
+        });
+      }
+    }
+  }
+
+  // Fallback regex scan if line scan missed anything
+  if (bonusPools.length === 0) {
+    let bm: RegExpExecArray | null;
+    while ((bm = bonusRegex.exec(bodyText)) !== null) {
+      bonusPools.push({
+        name: bm[1].trim() || 'Bonus credits',
+        used: Number.parseFloat(bm[2].replace(/,/g, '')) || 0,
+        limit: Number.parseFloat(bm[3].replace(/,/g, '')) || 0,
+        daysLeft: bm[4] ? Number.parseInt(bm[4], 10) : undefined,
+      });
+    }
+  }
+
+  if (!planMatch && bonusPools.length === 0) {
+    return null;
+  }
+
+  const tierMatch = bodyText.match(/\b(Kiro\s+(?:Power|Pro\+|Pro|Free))\b/i);
+  const resetMatch = bodyText.match(/resets\s+on\s+([0-9/-]+)/i);
+
+  return {
+    planName: tierMatch ? tierMatch[1] : 'Kiro Plan',
+    planUsed: planMatch ? Number.parseFloat(planMatch[1].replace(/,/g, '')) || 0 : 0,
+    planLimit: planMatch ? Number.parseFloat(planMatch[2].replace(/,/g, '')) || 0 : 0,
+    resetsOnLabel: resetMatch ? resetMatch[1] : undefined,
+    bonusPools,
+  };
+}
 
 function stripAnsi(input: string): string {
   // eslint-disable-next-line no-control-regex
@@ -42,7 +182,7 @@ function sendToRenderer(channel: string, payload: unknown): void {
 }
 
 function createWindow(): void {
-  const iconPath = path.join(__dirname, '../build/icon.ico');
+  const iconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1420,
     height: 900,
@@ -51,7 +191,7 @@ function createWindow(): void {
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#f7f7f8',
-    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -70,6 +210,21 @@ function createWindow(): void {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // Clicking top-right Close hides to system tray instead of exiting; real quit is from Tray menu
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+      if (!shownTrayHint && tray && process.platform === 'win32') {
+        shownTrayHint = true;
+        tray.displayBalloon({
+          title: 'Kiro Code 已最小化到托盘',
+          content: '程序继续在后台运行，点击托盘图标可恢复窗口，右键托盘图标选择“退出 Kiro Code”彻底退出。',
+        });
+      }
+    }
   });
 
   mainWindow.on('closed', () => {
@@ -372,6 +527,82 @@ function registerIpcHandlers(): void {
 
   // Usage & Storage Maintenance
   ipcMain.handle('usage:getSummary', () => store.getUsageSummary());
+  ipcMain.handle('usage:syncOfficial', async () => {
+    if (billingWindow && !billingWindow.isDestroyed()) {
+      billingWindow.focus();
+      return { synced: false, message: '官方账单同步窗口已打开，请在窗口中完成登录后自动抓取余额。' };
+    }
+
+    return new Promise((resolve) => {
+      const iconPath = getAppIconPath();
+      const win = new BrowserWindow({
+        width: 1080,
+        height: 760,
+        title: 'Kiro 官方余额同步 (app.kiro.dev) — 登录后自动同步',
+        ...(iconPath ? { icon: iconPath } : {}),
+        webPreferences: {
+          partition: 'persist:kiro-billing',
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      billingWindow = win;
+      let resolved = false;
+
+      const finish = (payload: { synced: boolean; message: string; summary?: ReturnType<AppStore['getUsageSummary']> }) => {
+        if (resolved) return;
+        resolved = true;
+        clearInterval(pollTimer);
+        resolve(payload);
+      };
+
+      const pollTimer = setInterval(async () => {
+        if (win.isDestroyed()) {
+          finish({ synced: false, message: '已关闭官方账单同步窗口。' });
+          return;
+        }
+        try {
+          const url = win.webContents.getURL();
+          if (!/^https:\/\/app\.kiro\.dev/i.test(url)) return;
+          const text = (await win.webContents.executeJavaScript('document.body ? document.body.innerText : ""')) as string;
+          const parsed = parseKiroDashboardText(text || '');
+          if (parsed) {
+            store.updateSettings({
+              quotaPlan: {
+                planName: parsed.planName,
+                monthlyCreditLimit: parsed.planLimit,
+                planUsedAtSync: parsed.planUsed,
+                billingCycleStartDay: store.getSettings().quotaPlan.billingCycleStartDay || 1,
+                resetsOnLabel: parsed.resetsOnLabel,
+                bonusPools: parsed.bonusPools,
+                manualBaselineUsed: 0,
+                syncedAt: Date.now(),
+              },
+            });
+            const summary = store.getUsageSummary();
+            sendToRenderer('usage:synced', summary);
+            finish({
+              synced: true,
+              message: `同步成功：${parsed.planName}（剩余总计 ${summary.remainingCredits.toFixed(2)} 积分）`,
+              summary,
+            });
+            setTimeout(() => {
+              if (!win.isDestroyed()) win.close();
+            }, 900);
+          }
+        } catch {
+          // Page may still be navigating
+        }
+      }, 1500);
+
+      win.on('closed', () => {
+        billingWindow = null;
+        finish({ synced: false, message: '已关闭官方账单同步窗口。' });
+      });
+
+      void win.loadURL('https://app.kiro.dev');
+    });
+  });
   ipcMain.handle('storage:inspectDisk', (_e, retentionDays?: number) =>
     inspectStorageDiskUsage(store, retentionDays)
   );
@@ -437,35 +668,42 @@ function registerIpcHandlers(): void {
   ipcMain.handle('win:close', () => mainWindow?.close());
 }
 
-app.whenReady().then(() => {
-  store = new AppStore();
-  // Auto-archive stale inactive threads on startup according to user retention setting (7/14/30 days)
-  store.runAutoArchive(store.getSettings().autoArchiveDays);
-  acpManager = new AcpSessionManager(store, (ev) => sendToRenderer('acp:event', ev));
-  terminalManager = new TerminalManager((ev) => sendToRenderer('term:event', ev));
-  registerIpcHandlers();
-  createWindow();
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    showAndFocusMainWindow();
+  });
 
-  // Periodic background auto-archive check every 6 hours
-  setInterval(() => {
-    store?.runAutoArchive(store.getSettings().autoArchiveDays);
-  }, 6 * 60 * 60 * 1000).unref();
+  app.whenReady().then(() => {
+    store = new AppStore();
+    // Auto-archive stale inactive threads on startup according to user retention setting (7/14/30 days)
+    store.runAutoArchive(store.getSettings().autoArchiveDays);
+    acpManager = new AcpSessionManager(store, (ev) => sendToRenderer('acp:event', ev));
+    terminalManager = new TerminalManager((ev) => sendToRenderer('term:event', ev));
+    registerIpcHandlers();
+    createWindow();
+    createSystemTray();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+    // Periodic background auto-archive check every 6 hours
+    setInterval(() => {
+      store?.runAutoArchive(store.getSettings().autoArchiveDays);
+    }, 6 * 60 * 60 * 1000).unref();
+
+    app.on('activate', () => {
+      showAndFocusMainWindow();
+    });
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    acpManager?.disposeAll();
+    terminalManager?.disposeAll();
+    store?.flush();
+  });
+
+  app.on('window-all-closed', () => {
+    // Keep app alive in system tray until user explicitly clicks Quit from tray menu
+    if (isQuitting && process.platform !== 'darwin') {
+      app.quit();
     }
   });
-});
-
-app.on('before-quit', () => {
-  acpManager?.disposeAll();
-  terminalManager?.disposeAll();
-  store?.flush();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+}

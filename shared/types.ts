@@ -78,21 +78,42 @@ export interface CreditUsageRecord {
   timestamp: number;
 }
 
+export interface BonusCreditPool {
+  name: string;
+  used: number;
+  limit: number;
+  daysLeft?: number;
+}
+
 export interface QuotaPlanSettings {
   planName: string;
   monthlyCreditLimit: number;
+  planUsedAtSync: number;
   billingCycleStartDay: number;
-  /** Manual offset in case user already spent credits outside Kiro Code GUI this cycle */
+  resetsOnLabel?: string;
+  bonusPools: BonusCreditPool[];
+  /** Manual extra offset if user wants fine-grained calibration */
   manualBaselineUsed: number;
-  calibratedAt?: number;
+  /** Timestamp when official app.kiro.dev quota or manual calibration was last synced */
+  syncedAt?: number;
 }
 
 export interface UsageSummary {
+  synced: boolean;
+  planName: string;
+  resetsOnLabel?: string;
   todayCredits: number;
   cycleCredits: number;
   totalCredits: number;
+  planUsed: number;
+  planLimit: number;
+  bonusPools: Array<BonusCreditPool & { remaining: number }>;
+  bonusTotalLimit: number;
+  bonusTotalUsed: number;
+  bonusTotalRemaining: number;
   remainingCredits: number;
   monthlyLimit: number;
+  syncedAt?: number;
   byModel: Array<{ modelId: string; credits: number; turns: number }>;
   recentRecords: CreditUsageRecord[];
 }

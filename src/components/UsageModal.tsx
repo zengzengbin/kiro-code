@@ -1,17 +1,22 @@
 import React, { useState } from 'react';
-import { BarChart3, Coins, ExternalLink, RefreshCw, SlidersHorizontal, X, Zap } from 'lucide-react';
+import {
+  BarChart3,
+  Coins,
+  ExternalLink,
+  Gift,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { BonusCreditPool } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 
-const PLAN_PRESETS = [
-  { name: 'Free 免费版', limit: 50 },
-  { name: 'Kiro Pro', limit: 1000 },
-  { name: 'Kiro Pro+', limit: 2000 },
-  { name: 'Kiro Power', limit: 10000 },
-];
-
 function fmtCredits(val: number): string {
-  if (val >= 100) return val.toFixed(1);
-  if (val >= 1) return val.toFixed(2);
+  if (val >= 1000) return val.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (val >= 10) return val.toFixed(2);
   return val.toFixed(3);
 }
 
@@ -35,33 +40,74 @@ export const UsageModal: React.FC = () => {
   } = useAppStore();
 
   const plan = settings.quotaPlan;
-  const [planName, setPlanName] = useState(plan.planName);
-  const [monthlyLimit, setMonthlyLimit] = useState(String(plan.monthlyCreditLimit));
-  const [cycleDay, setCycleDay] = useState(String(plan.billingCycleStartDay));
-  const [baselineUsed, setBaselineUsed] = useState(String(plan.manualBaselineUsed || 0));
+  const [syncing, setSyncing] = useState(false);
   const [editingPlan, setEditingPlan] = useState(false);
+  const [planName, setPlanName] = useState(plan.planName || 'Kiro Pro');
+  const [planLimit, setPlanLimit] = useState(String(plan.monthlyCreditLimit || 1000));
+  const [planUsed, setPlanUsed] = useState(String(plan.planUsedAtSync || 0));
+  const [bonusPools, setBonusPools] = useState<BonusCreditPool[]>(
+    plan.bonusPools && plan.bonusPools.length > 0 ? plan.bonusPools : []
+  );
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
-  const used = usageSummary?.cycleCredits || 0;
-  const limit = usageSummary?.monthlyLimit || plan.monthlyCreditLimit || 50;
-  const remaining = Math.max(0, limit - used);
-  const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0;
+  const synced = Boolean(usageSummary?.synced);
+  const totalLimit = usageSummary?.monthlyLimit || 0;
+  const totalRemaining = usageSummary?.remainingCredits || 0;
+  const totalUsed = Math.max(0, totalLimit - totalRemaining);
+  const totalPct = totalLimit > 0 ? Math.min(100, (totalUsed / totalLimit) * 100) : 0;
 
-  const savePlan = async () => {
-    const parsedLimit = Math.max(1, Number.parseFloat(monthlyLimit) || 50);
-    const parsedDay = Math.max(1, Math.min(28, Number.parseInt(cycleDay, 10) || 1));
-    const parsedBaseline = Math.max(0, Number.parseFloat(baselineUsed) || 0);
+  const planPct =
+    usageSummary && usageSummary.planLimit > 0
+      ? Math.min(100, (usageSummary.planUsed / usageSummary.planLimit) * 100)
+      : 0;
+
+  const handleSyncOfficial = async () => {
+    setSyncing(true);
+    try {
+      const res = await window.kiroApi.syncOfficialQuota();
+      if (res.synced) {
+        await refreshUsageSummary();
+        const latest = useAppStore.getState().settings.quotaPlan;
+        setPlanName(latest.planName);
+        setPlanLimit(String(latest.monthlyCreditLimit));
+        setPlanUsed(String(latest.planUsedAtSync));
+        setBonusPools(latest.bonusPools || []);
+        showToast(res.message);
+      } else {
+        showToast(res.message);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleAddBonusPool = () => {
+    setBonusPools((prev) => [
+      ...prev,
+      { name: 'Kiro 赠送积分包 (Bonus)', used: 0, limit: 10000 },
+    ]);
+  };
+
+  const saveManualCalibration = async () => {
     await updateSettings({
       quotaPlan: {
-        planName: planName.trim() || '自定义套餐',
-        monthlyCreditLimit: parsedLimit,
-        billingCycleStartDay: parsedDay,
-        manualBaselineUsed: parsedBaseline,
-        calibratedAt: Date.now(),
+        planName: planName.trim() || 'Kiro Plan',
+        monthlyCreditLimit: Math.max(0, Number.parseFloat(planLimit) || 0),
+        planUsedAtSync: Math.max(0, Number.parseFloat(planUsed) || 0),
+        billingCycleStartDay: plan.billingCycleStartDay || 1,
+        resetsOnLabel: plan.resetsOnLabel,
+        bonusPools: bonusPools.map((b) => ({
+          name: b.name.trim() || 'Bonus credits',
+          used: Math.max(0, Number(b.used) || 0),
+          limit: Math.max(0, Number(b.limit) || 0),
+          daysLeft: b.daysLeft,
+        })),
+        manualBaselineUsed: 0,
+        syncedAt: Date.now(),
       },
     });
     setEditingPlan(false);
-    showToast('已更新套餐额度与校准基准');
+    showToast('已保存套餐与赠送积分余额');
   };
 
   return (
@@ -70,27 +116,37 @@ export const UsageModal: React.FC = () => {
       onClick={() => setUsageModalOpen(false)}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-color)] px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Coins className="h-4 w-4 text-[var(--text-primary)]" />
+            <Coins className="h-4 w-4 text-amber-500" />
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">额度与积分消耗中心</h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                实时采集 Kiro CLI ACP 每轮积分回传 · 账号：{kiroEnv?.accountSummary || '未登录'}
+                账号：{kiroEnv?.accountSummary || '未登录'}
+                {usageSummary?.syncedAt ? ` · 上次官方同步 ${fmtTime(usageSummary.syncedAt)}` : ' · 尚未同步官方余额'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void window.kiroApi.openExternalUrl('https://app.kiro.dev')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90"
+              disabled={syncing}
+              onClick={() => void handleSyncOfficial()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:opacity-50"
             >
-              <span>打开 Kiro 官方账单面板</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? '同步中...' : '同步官方实时余额'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void window.kiroApi.openExternalUrl('https://app.kiro.dev')}
+              title="在外部浏览器打开 app.kiro.dev"
+              className="rounded-lg border border-[var(--border-color)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
             <button
@@ -104,120 +160,232 @@ export const UsageModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
-          {/* Quota Progress Card */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {/* Overview Card */}
           <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/50 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-[var(--text-primary)]">{plan.planName}</span>
-                <span className="rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
-                  每月 {plan.billingCycleStartDay} 日重置
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {synced ? usageSummary?.planName || plan.planName : '尚未同步官方套餐与赠送积分'}
                 </span>
+                {usageSummary?.resetsOnLabel && (
+                  <span className="rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                    重置日 {usageSummary.resetsOnLabel}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void refreshUsageSummary()}
-                  className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                  title="刷新统计"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingPlan((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  <span>{editingPlan ? '收起校准' : '设置套餐 / 校准余额'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const latest = settings.quotaPlan;
+                  setPlanName(latest.planName === '未同步套餐' ? 'Kiro Pro' : latest.planName);
+                  setPlanLimit(String(latest.monthlyCreditLimit || 995));
+                  setPlanUsed(String(latest.planUsedAtSync || 0));
+                  setBonusPools(latest.bonusPools || []);
+                  setEditingPlan((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                <span>{editingPlan ? '收起手动编辑' : '手动校准 / 添加赠送积分'}</span>
+              </button>
             </div>
 
-            {/* Big Progress Bar */}
-            <div>
-              <div className="mb-1.5 flex items-baseline justify-between">
+            {!synced ? (
+              <div className="rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                `kiro-cli` 本地协议仅回传单轮消耗，不直接返回云端赠送积分（如 10,000 Bonus Credits）。
+                点击右上角 <strong>「同步官方实时余额」</strong> 会弹出官方 <code className="font-mono">app.kiro.dev</code> 窗口（首次登录一次后持久化免登），自动同步你的 <strong>套餐额度 + 所有 Bonus 赠送积分</strong>，之后每轮对话自动实时扣减。
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {/* Total Combined Available Credits */}
                 <div>
-                  <span className="text-lg font-bold font-mono text-[var(--text-primary)]">
-                    {fmtCredits(remaining)}
-                  </span>
-                  <span className="ml-1 text-[11.5px] text-[var(--text-secondary)]">
-                    积分剩余 / 总额度 {limit} 积分
-                  </span>
+                  <div className="mb-1.5 flex items-baseline justify-between">
+                    <div>
+                      <span className="font-mono text-2xl font-bold text-[var(--text-primary)]">
+                        {fmtCredits(totalRemaining)}
+                      </span>
+                      <span className="ml-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                        总可用剩余积分（含赠送包 / 总额 {fmtCredits(totalLimit)}）
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs text-[var(--text-secondary)]">
+                      总已用 {fmtCredits(totalUsed)} ({totalPct.toFixed(1)}%)
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-active)]">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        totalPct >= 85 ? 'bg-rose-500' : totalPct >= 60 ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${totalPct}%` }}
+                    />
+                  </div>
                 </div>
-                <span className="font-mono text-xs font-medium text-[var(--text-secondary)]">
-                  已消耗 {fmtCredits(used)} ({pct.toFixed(1)}%)
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-active)]">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    pct >= 85 ? 'bg-rose-500' : pct >= 60 ? 'bg-amber-500' : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                注：Kiro CLI 每次对话会自动回传精确积分消耗；若你也在终端或网页端消耗过积分，可点右上角打开官方账单核对并在下方填入校准基准。
-              </p>
-            </div>
 
+                {/* Base Plan Credits */}
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
+                  <div className="mb-1 flex items-center justify-between text-[11.5px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      基础套餐额度（{usageSummary?.planName}）
+                    </span>
+                    <span className="font-mono text-[var(--text-secondary)]">
+                      {fmtCredits(usageSummary?.planUsed || 0)} / {fmtCredits(usageSummary?.planLimit || 0)} 已用（{planPct.toFixed(0)}%）
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      className={`h-full rounded-full ${planPct >= 99 ? 'bg-violet-500' : 'bg-blue-500'}`}
+                      style={{ width: `${planPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Bonus / Add-on Credits Pools */}
+                {usageSummary && usageSummary.bonusPools.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-primary)]">
+                      <Gift className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>赠送 / 附加积分包（Bonus Credits）</span>
+                    </div>
+                    {usageSummary.bonusPools.map((pool, idx) => {
+                      const bpct = pool.limit > 0 ? Math.min(100, (pool.used / pool.limit) * 100) : 0;
+                      return (
+                        <div
+                          key={`${pool.name}-${idx}`}
+                          className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3"
+                        >
+                          <div className="mb-1 flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="truncate font-medium text-[var(--text-primary)]">
+                              {pool.name}
+                              {pool.daysLeft !== undefined && (
+                                <span className="ml-1.5 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+                                  剩余 {pool.daysLeft} 天
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 font-mono text-[var(--text-primary)]">
+                              余 <strong>{fmtCredits(pool.remaining)}</strong> / {fmtCredits(pool.limit)}
+                            </span>
+                          </div>
+                          <div className="mb-1 flex justify-between font-mono text-[10.5px] text-[var(--text-muted)]">
+                            <span>已消耗 {fmtCredits(pool.used)}</span>
+                            <span>{bpct.toFixed(2)}%</span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                            <div
+                              className="h-full rounded-full bg-emerald-500"
+                              style={{ width: `${bpct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Manual Editor */}
             {editingPlan && (
               <div className="space-y-3 border-t border-[var(--border-color)] pt-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {PLAN_PRESETS.map((preset) => (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => {
-                        setPlanName(preset.name);
-                        setMonthlyLimit(String(preset.limit));
-                      }}
-                      className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                    >
-                      {preset.name} ({preset.limit})
-                    </button>
-                  ))}
-                </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">月总额度（积分）</label>
+                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">套餐名称</label>
+                    <input
+                      type="text"
+                      value={planName}
+                      onChange={(e) => setPlanName(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">基础套餐总额</label>
                     <input
                       type="number"
-                      value={monthlyLimit}
-                      onChange={(e) => setMonthlyLimit(e.target.value)}
+                      value={planLimit}
+                      onChange={(e) => setPlanLimit(e.target.value)}
                       className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">账单重置日 (1-28)</label>
+                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">基础套餐已用</label>
                     <input
                       type="number"
-                      min={1}
-                      max={28}
-                      value={cycleDay}
-                      onChange={(e) => setCycleDay(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-[var(--text-secondary)]">历史外部已用校准</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={baselineUsed}
-                      onChange={(e) => setBaselineUsed(e.target.value)}
+                      step="0.01"
+                      value={planUsed}
+                      onChange={(e) => setPlanUsed(e.target.value)}
                       className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
                     />
                   </div>
                 </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">赠送 / 附加积分包</span>
+                    <button
+                      type="button"
+                      onClick={handleAddBonusPool}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>添加赠送积分包</span>
+                    </button>
+                  </div>
+                  {bonusPools.map((b, idx) => (
+                    <div key={idx} className="grid grid-cols-12 items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={b.name}
+                        onChange={(e) =>
+                          setBonusPools((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
+                          )
+                        }
+                        placeholder="赠送包名称"
+                        className="col-span-5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={b.used}
+                        onChange={(e) =>
+                          setBonusPools((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, used: Number(e.target.value) || 0 } : x))
+                          )
+                        }
+                        placeholder="已用"
+                        className="col-span-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                      <input
+                        type="number"
+                        value={b.limit}
+                        onChange={(e) =>
+                          setBonusPools((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, limit: Number(e.target.value) || 0 } : x))
+                          )
+                        }
+                        placeholder="总额"
+                        className="col-span-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setBonusPools((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 flex justify-center rounded p-1 text-[var(--text-muted)] hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => void savePlan()}
+                    onClick={() => void saveManualCalibration()}
                     className="rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)]"
                   >
-                    保存额度配置
+                    保存余额校准
                   </button>
                 </div>
               </div>
@@ -233,19 +401,19 @@ export const UsageModal: React.FC = () => {
               </div>
             </div>
             <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">今日消耗</div>
+              <div className="text-[11px] text-[var(--text-muted)]">今日 CLI 消耗</div>
               <div className="mt-1 font-mono text-base font-bold text-[var(--text-primary)]">
                 {fmtCredits(usageSummary?.todayCredits || 0)}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">本周期累计</div>
-              <div className="mt-1 font-mono text-base font-bold text-[var(--text-primary)]">
-                {fmtCredits(usageSummary?.cycleCredits || 0)}
+              <div className="text-[11px] text-[var(--text-muted)]">赠送积分剩余</div>
+              <div className="mt-1 font-mono text-base font-bold text-emerald-600 dark:text-emerald-400">
+                {fmtCredits(usageSummary?.bonusTotalRemaining || 0)}
               </div>
             </div>
             <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">历史总计</div>
+              <div className="text-[11px] text-[var(--text-muted)]">本地累计记录</div>
               <div className="mt-1 font-mono text-base font-bold text-[var(--text-primary)]">
                 {fmtCredits(usageSummary?.totalCredits || 0)}
               </div>
@@ -256,11 +424,11 @@ export const UsageModal: React.FC = () => {
           <section className="space-y-2">
             <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
               <BarChart3 className="h-3.5 w-3.5" />
-              <span>本周期按模型积分分布</span>
+              <span>按模型消耗分布</span>
             </div>
             {!usageSummary || usageSummary.byModel.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--border-color)] p-3 text-center text-[11.5px] text-[var(--text-muted)]">
-                暂未采集到本周期对话消耗记录，完成一轮 Kiro 对话后这里会自动更新。
+                完成一轮 Kiro 对话后，这里会自动按模型统计每轮真实积分消耗。
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -287,7 +455,7 @@ export const UsageModal: React.FC = () => {
           {usageSummary && usageSummary.recentRecords.length > 0 && (
             <section className="space-y-2">
               <div className="font-semibold text-[var(--text-primary)]">近期轮次消耗明细</div>
-              <div className="max-h-48 overflow-y-auto rounded-xl border border-[var(--border-color)] divide-y divide-[var(--border-color)]">
+              <div className="max-h-44 overflow-y-auto rounded-xl border border-[var(--border-color)] divide-y divide-[var(--border-color)]">
                 {usageSummary.recentRecords.slice(0, 20).map((rec) => (
                   <div key={rec.id} className="flex items-center justify-between gap-2 px-3 py-2 text-[11.5px]">
                     <div className="min-w-0 flex-1">

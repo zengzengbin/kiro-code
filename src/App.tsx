@@ -33,15 +33,27 @@ export const App: React.FC = () => {
     setRightPanelOpen,
     setRightPanelTab,
     setTerminalOpen,
+    setUsageModalOpen,
+    refreshUsageSummary,
   } = useAppStore();
 
   useEffect(() => {
     void bootstrap();
-    const off = window.kiroApi.onThreadEvent((ev) => {
+    const offThread = window.kiroApi.onThreadEvent((ev) => {
       handleStreamEvent(ev);
     });
-    return () => off();
-  }, [bootstrap, handleStreamEvent]);
+    const offOpenUsage = window.kiroApi.onOpenUsageModal(() => {
+      setUsageModalOpen(true);
+    });
+    const offUsageSynced = window.kiroApi.onUsageSynced(() => {
+      void refreshUsageSummary();
+    });
+    return () => {
+      offThread();
+      offOpenUsage();
+      offUsageSynced();
+    };
+  }, [bootstrap, handleStreamEvent, setUsageModalOpen, refreshUsageSummary]);
 
   // Apply light/dark class on root element
   useEffect(() => {

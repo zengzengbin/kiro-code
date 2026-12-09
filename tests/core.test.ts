@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { discoverKiroResources } from '../electron/kiro/discovery';
+import { discoverKiroResources, isAllowedClaude55Model } from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
 
 vi.mock('electron', () => ({
@@ -90,12 +90,16 @@ describe('AppStore credit ledger and auto-archive/purge maintenance', () => {
 
     try {
       const store = new AppStore(path.join(tmp, 'app-data'));
+      const syncTs = Date.now() - 5000;
       store.updateSettings({
         quotaPlan: {
-          planName: 'Test Plan',
-          monthlyCreditLimit: 100,
+          planName: 'Kiro Pro',
+          monthlyCreditLimit: 995,
+          planUsedAtSync: 995,
           billingCycleStartDay: 1,
-          manualBaselineUsed: 10,
+          bonusPools: [{ name: 'Kiro re:Invent bonus credits', used: 14.47, limit: 10000, daysLeft: 54 }],
+          manualBaselineUsed: 0,
+          syncedAt: syncTs,
         },
       });
 
@@ -137,10 +141,18 @@ describe('AppStore credit ledger and auto-archive/purge maintenance', () => {
       });
 
       const summary = store.getUsageSummary();
+      expect(summary.synced).toBe(true);
       expect(summary.todayCredits).toBeCloseTo(2.5, 4);
-      expect(summary.cycleCredits).toBeCloseTo(12.5, 4);
-      expect(summary.remainingCredits).toBeCloseTo(87.5, 4);
+      expect(summary.planUsed).toBeCloseTo(995, 4);
+      expect(summary.bonusPools[0]?.used).toBeCloseTo(16.97, 2);
+      expect(summary.bonusTotalRemaining).toBeCloseTo(9983.03, 2);
+      expect(summary.remainingCredits).toBeCloseTo(9983.03, 2);
       expect(summary.byModel[0]?.modelId).toBe('claude-sonnet-5.5');
+      expect(isAllowedClaude55Model('claude-opus-5.5')).toBe(true);
+      expect(isAllowedClaude55Model('claude-sonnet-5.5')).toBe(true);
+      expect(isAllowedClaude55Model('claude-haiku-5.5')).toBe(true);
+      expect(isAllowedClaude55Model('gpt-5.6-sol')).toBe(false);
+      expect(isAllowedClaude55Model('auto')).toBe(false);
 
       const archived = store.runAutoArchive(7);
       expect(archived.map((t) => t.id)).toEqual(['t-old']);

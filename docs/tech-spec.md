@@ -33,3 +33,7 @@
 4. **Windows 编码与 npm 安全策略**：
    - PowerShell 5.1 的 `Set-Content -Encoding UTF8` 会写 UTF-8 BOM 导致 PostCSS/Vite 读取 `package.json` 报语法错；写文件统一保证 UTF-8 无 BOM。
    - Node 24 / npm 11 默认拦截未声明的 postinstall 脚本，已在 `package.json` 声明 `allowScripts` 并配合 `npmmirror` 镜像加速 Electron 二进制下载。
+5. **桌面级驻留与官方余额同步**：
+   - 启动通过 `app.requestSingleInstanceLock()` 强制单实例，重复双击自动唤起已有窗口。
+   - 右上角关闭按钮默认 `hide()` 最小化至 Windows 系统托盘，仅托盘右键「退出 Kiro Code」真正退出。
+   - 模型列表按用户约定仅保留 Claude 5.5 系列（`opus`/`sonnet`/`haiku`）；额度同步通过持久化 `persist:kiro-billing` 窗口抓取 `app.kiro.dev` 基础套餐与 Bonus Credits 赠送包，并与 ACP 每轮消耗联动扣减。

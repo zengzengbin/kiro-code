@@ -4,18 +4,18 @@
 
 ## 已完成
 
-- 打通 V3 真实模型（24 模型）、思考深度选择与 `shell_type` 响应 — 证据：`electron/kiro/discovery.ts`、`electron/acp/client.ts`、`src/components/Composer.tsx`
-- 上线线程上下文占用环、自定义上限（256K/512K/1M 及任意数值）与 95% 自动压缩 — 证据：`electron/acp/manager.ts`、`src/components/Composer.tsx`
-- 上线集成式额度/积分中心、7/14/30 天自动归档与安全磁盘清理（不删业务产出） — 证据：`src/components/UsageModal.tsx`、`src/components/StorageModal.tsx`、`npm test` 4/4 通过
-- 实现右侧面板快捷缩回/展开（含 `Ctrl+Shift+B` 与边缘展开条） — 证据：`src/App.tsx`、`src/components/TitleBar.tsx`、`npm run typecheck` 与 `npm run build` 通过
-- 迁移全局 `AGENTS.md`、25 个 ZCode Skills 及 2 个继承父级模型的 Kiro 子 Agent — 证据：实测 `kiro-cli acp` 识别 `AGENTS(global)` 与 25 个技能
+- 完成阶段 3 核心交付（自定义上下文 95% 自动压缩、归档清理、右侧栏收展与 25 技能迁移） — 证据：提交 `0166635`
+- 修复上下文浮层被左侧栏遮挡（改用视口安全 `fixed` 定位）并修复 Windows Junction 技能统计 — 证据：`src/components/Composer.tsx`、`electron/kiro/discovery.ts`
+- 模型选择器精简为仅展示 Claude 5.5 系列（Opus/Sonnet/Haiku 5.5） — 证据：`electron/kiro/discovery.ts`、`tests/core.test.ts` 4/4 通过
+- 上线单实例防多开、关闭默认最小化至系统托盘（托盘菜单真退出） — 证据：`electron/main.ts`、`npm run typecheck` 与 `npm run build` 通过
+- 上线官方余额同步（支持基础套餐 + Bonus Credits 赠送积分自动解析与手动校准） — 证据：`electron/main.ts`、`src/components/UsageModal.tsx`、`tests/core.test.ts` 通过
 
 ## 正在做
 
-- 阶段 3 已交付，等待用户双击桌面 `Kiro Code` 实测全部新增能力并反馈体验
-- 下一步：根据用户实机反馈进入阶段 4 高阶增强
+- 阶段 4 体验修复收尾：校验文档、重新打包 Windows `.exe` 并提交 Git
+- 下一步：用户双击桌面 `Kiro Code` 验证无遮挡浮层、托盘常驻、防多开与官方余额同步（含 10,000 赠送积分）
 
 ## 待验证
 
-- 用户实机验证新版 `.exe` 的模型/思考深度切换、自定义上下文 95% 自动压缩、积分中心、归档清理与右侧栏收展
-- 【待决策】阶段 4 优先级：Worktree 一键合并回主分支、Kiro MCP/Steering 管理或分栏 Diff 视图
+- 实机点击额度面板「同步官方实时余额」验证 `app.kiro.dev` 自动解析 `Kiro Pro` + `10000 Bonus Credits` 的完整链路
+- 【待决策】后续是否增加 Worktree 一键合并回主分支、Kiro MCP 管理或左右分栏 Diff

@@ -15,7 +15,7 @@ import type {
   ToolDiffBlock,
   ToolLocation,
 } from '@shared/types';
-import { findKiroBinary } from '../kiro/discovery';
+import { findKiroBinary, isAllowedClaude55Model } from '../kiro/discovery';
 import type { AppStore } from '../storage/store';
 import { AcpProcessClient } from './client';
 
@@ -244,7 +244,7 @@ export class AcpSessionManager {
           name: m.name || m.modelId || m.id || '',
           description: m.description,
         }))
-        .filter((m) => Boolean(m.id));
+        .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
       this.emit({
         threadId: thread.id,
         type: 'models_updated',
@@ -252,8 +252,11 @@ export class AcpSessionManager {
       });
     }
 
-    const desiredModel = thread.modelId || this.store.getSettings().defaultModel;
-    if (desiredModel && desiredModel !== 'auto') {
+    const desiredModel =
+      thread.modelId && isAllowedClaude55Model(thread.modelId)
+        ? thread.modelId
+        : this.store.getSettings().defaultModel || 'claude-sonnet-5.5';
+    if (desiredModel) {
       const res = await runtime.client.setModel(desiredModel);
       if (res && Array.isArray(res.configOptions)) {
         this.applyConfigOptions(thread.id, runtime, res.configOptions as Array<Record<string, unknown>>);
@@ -445,10 +448,11 @@ export class AcpSessionManager {
             defaultEffortLevel: typeof meta.defaultEffortLevel === 'string' ? meta.defaultEffortLevel : undefined,
           };
         })
-        .filter((m) => Boolean(m.id));
+        .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
       if (parsedModels.length > 0) {
         rt.models = parsedModels;
-        const currentModelId = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : undefined;
+        const rawCurrent = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : undefined;
+        const currentModelId = rawCurrent && isAllowedClaude55Model(rawCurrent) ? rawCurrent : undefined;
         this.emit({
           threadId,
           type: 'models_updated',

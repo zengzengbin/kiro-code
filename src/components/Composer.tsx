@@ -115,9 +115,47 @@ export const Composer: React.FC = () => {
   const [mentionFiles, setMentionFiles] = useState<string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [ctxPopoverPos, setCtxPopoverPos] = useState<{ left: number; bottom: number }>({ left: 16, bottom: 72 });
   const [customCtxInputK, setCustomCtxInputK] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const ctxBtnRef = useRef<HTMLButtonElement>(null);
+  const ctxPopoverRef = useRef<HTMLDivElement>(null);
+
+  // Recalculate fixed viewport-safe popover coordinates so it is NEVER clipped by sidebars
+  const updateCtxPopoverPos = () => {
+    const btn = ctxBtnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const popWidth = 320;
+    const preferredLeft = rect.right - popWidth;
+    const clampedLeft = Math.max(12, Math.min(preferredLeft, window.innerWidth - popWidth - 12));
+    const clampedBottom = Math.max(12, window.innerHeight - rect.top + 8);
+    setCtxPopoverPos({ left: clampedLeft, bottom: clampedBottom });
+  };
+
+  useEffect(() => {
+    if (!contextPopoverOpen) return;
+    updateCtxPopoverPos();
+    const onResize = () => updateCtxPopoverPos();
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        ctxPopoverRef.current &&
+        !ctxPopoverRef.current.contains(target) &&
+        ctxBtnRef.current &&
+        !ctxBtnRef.current.contains(target)
+      ) {
+        setContextPopoverOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [contextPopoverOpen]);
 
   // External draft injection (e.g., clicking a skill pill, @mention from file panel, or diff review comment)
   useEffect(() => {
@@ -193,21 +231,49 @@ export const Composer: React.FC = () => {
   const isRunning = activeThread.status === 'running' || activeThread.status === 'waiting-approval';
   const queue = queues[activeThread.id] || [];
 
-  // Merge live ACP models with global `kiro-cli chat --list-models` catalog so users can ALWAYS pick any model
+  // Keep ONLY Claude 5.5 series models per user preference
   const models: KiroModelOption[] = (() => {
+    const isClaude55 = (id: string) => /^claude-(opus|sonnet|haiku)-5\.5$/i.test(id);
     const map = new Map<string, KiroModelOption>();
-    for (const m of globalModels) map.set(m.id, m);
+    for (const m of globalModels) {
+      if (isClaude55(m.id)) map.set(m.id, m);
+    }
     for (const m of threadModels[activeThread.id] || []) {
+      if (!isClaude55(m.id)) continue;
       const prev = map.get(m.id);
       map.set(m.id, { ...prev, ...m });
     }
     if (map.size === 0) {
-      map.set('auto', { id: 'auto', name: 'auto', description: '自动选择最佳模型' });
+      map.set('claude-opus-5.5', {
+        id: 'claude-opus-5.5',
+        name: 'claude-opus-5.5',
+        contextWindowTokens: 1_000_000,
+        rateMultiplier: 2.0,
+        effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffortLevel: 'high',
+      });
+      map.set('claude-sonnet-5.5', {
+        id: 'claude-sonnet-5.5',
+        name: 'claude-sonnet-5.5',
+        contextWindowTokens: 1_000_000,
+        rateMultiplier: 1.3,
+        effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffortLevel: 'high',
+      });
+      map.set('claude-haiku-5.5', {
+        id: 'claude-haiku-5.5',
+        name: 'claude-haiku-5.5',
+        contextWindowTokens: 1_000_000,
+        rateMultiplier: 0.06,
+      });
     }
     return Array.from(map.values());
   })();
 
-  const selectedModelId = activeThread.modelId || 'auto';
+  const selectedModelId =
+    activeThread.modelId && /^claude-(opus|sonnet|haiku)-5\.5$/i.test(activeThread.modelId)
+      ? activeThread.modelId
+      : models.find((m) => m.id === 'claude-sonnet-5.5')?.id || models[0].id;
   const selectedModel = models.find((m) => m.id === selectedModelId) || models[0];
   const effortState = threadEfforts[activeThread.id];
   const effortOptions =
@@ -436,8 +502,8 @@ export const Composer: React.FC = () => {
           />
 
           {/* Bottom Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-            <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">
+            <div className="flex flex-wrap items-center gap-0.5">
               {/* Quick / and @ triggers */}
               <button
                 type="button"
@@ -446,7 +512,7 @@ export const Composer: React.FC = () => {
                   textareaRef.current?.focus();
                 }}
                 title="调用 Kiro 技能或斜杠命令 (/)"
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Slash className="h-3.5 w-3.5" />
                 <span>技能</span>
@@ -459,7 +525,7 @@ export const Composer: React.FC = () => {
                   textareaRef.current?.focus();
                 }}
                 title="引用工作区文件 (@)"
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <AtSign className="h-3.5 w-3.5" />
                 <span>文件</span>
@@ -468,12 +534,12 @@ export const Composer: React.FC = () => {
               <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
 
               {/* Agent selector */}
-              <label className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
+              <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
                 <Bot className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 <select
                   value={activeThread.agentName || 'kiro_default'}
                   onChange={(e) => void setThreadAgent(activeThread.id, e.target.value)}
-                  className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="max-w-[96px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
                 >
                   {agents.map((a) => (
                     <option key={a.name} value={a.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -483,16 +549,16 @@ export const Composer: React.FC = () => {
                 </select>
               </label>
 
-              {/* Model selector (always populated from Kiro CLI model catalog + live ACP) */}
+              {/* Model selector (Claude 5.5 series) */}
               <label
-                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                title={selectedModel?.description || '选择 Kiro 模型'}
+                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                title={selectedModel?.description || '选择 Claude 5.5 模型'}
               >
                 <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 <select
                   value={selectedModelId}
                   onChange={(e) => void setThreadModel(activeThread.id, e.target.value)}
-                  className="max-w-[190px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="max-w-[168px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
                 >
                   {models.map((m) => (
                     <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -505,7 +571,7 @@ export const Composer: React.FC = () => {
               {/* Reasoning Effort selector (for models supporting effort levels) */}
               {effortOptions.length > 0 && (
                 <label
-                  className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                   title="模型推理思考深度"
                 >
                   <Gauge className="h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -524,7 +590,7 @@ export const Composer: React.FC = () => {
               )}
 
               {/* Permission mode selector */}
-              <label className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
+              <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
                 <Shield className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                 <select
                   value={activeThread.permissionMode}
@@ -546,8 +612,12 @@ export const Composer: React.FC = () => {
             <div className="relative flex items-center gap-1.5">
               {/* Thread Context Occupancy + Active Cap Pill */}
               <button
+                ref={ctxBtnRef}
                 type="button"
-                onClick={() => setContextPopoverOpen((v) => !v)}
+                onClick={() => {
+                  if (!contextPopoverOpen) updateCtxPopoverPos();
+                  setContextPopoverOpen((v) => !v);
+                }}
                 title="查看当前线程上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
                 className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-2 text-[11px] font-mono text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
@@ -558,7 +628,11 @@ export const Composer: React.FC = () => {
               </button>
 
               {contextPopoverOpen && (
-                <div className="absolute bottom-9 right-0 z-40 w-80 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 text-xs shadow-xl">
+                <div
+                  ref={ctxPopoverRef}
+                  style={{ left: `${ctxPopoverPos.left}px`, bottom: `${ctxPopoverPos.bottom}px` }}
+                  className="fixed z-50 w-80 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 text-xs shadow-2xl"
+                >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-[var(--text-primary)]">上下文上限与实时占用</span>
                     <button

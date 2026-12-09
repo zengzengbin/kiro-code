@@ -7,7 +7,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   kiroBinaryPath: '',
   defaultAgent: 'kiro_default',
-  defaultModel: 'auto',
+  defaultModel: 'claude-sonnet-5.5',
   defaultContextLimitTokens: undefined,
   autoCompactThresholdPercent: 95,
   defaultPermissionMode: 'ask',
@@ -16,9 +16,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoArchiveDays: 14,
   autoCleanLogsDays: 14,
   quotaPlan: {
-    planName: 'Free 免费版',
-    monthlyCreditLimit: 50,
+    planName: '未同步套餐',
+    monthlyCreditLimit: 0,
+    planUsedAtSync: 0,
     billingCycleStartDay: 1,
+    bonusPools: [],
     manualBaselineUsed: 0,
   },
 };
@@ -29,7 +31,10 @@ function createEmptyState(): PersistedState {
     threads: [],
     timelines: {},
     usageRecords: [],
-    settings: { ...DEFAULT_SETTINGS, quotaPlan: { ...DEFAULT_SETTINGS.quotaPlan } },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      quotaPlan: { ...DEFAULT_SETTINGS.quotaPlan, bonusPools: [] },
+    },
   };
 }
 
@@ -57,6 +62,20 @@ export class AppStore {
         // Never restore stale running state across restarts
         status: t.status === 'running' || t.status === 'waiting-approval' ? 'idle' : t.status,
       }));
+      const loadedQuota = parsed.settings?.quotaPlan;
+      const isLegacyUnsyncedFree =
+        loadedQuota &&
+        !loadedQuota.syncedAt &&
+        loadedQuota.planName === 'Free 免费版' &&
+        loadedQuota.monthlyCreditLimit === 50 &&
+        (!loadedQuota.bonusPools || loadedQuota.bonusPools.length === 0);
+
+      const loadedDefaultModel = parsed.settings?.defaultModel;
+      const normalizedDefaultModel =
+        loadedDefaultModel && /^claude-(opus|sonnet|haiku)-5\.5$/i.test(loadedDefaultModel)
+          ? loadedDefaultModel
+          : DEFAULT_SETTINGS.defaultModel;
+
       return {
         projects: parsed.projects || [],
         threads,
@@ -65,10 +84,14 @@ export class AppStore {
         settings: {
           ...DEFAULT_SETTINGS,
           ...(parsed.settings || {}),
-          quotaPlan: {
-            ...DEFAULT_SETTINGS.quotaPlan,
-            ...(parsed.settings?.quotaPlan || {}),
-          },
+          defaultModel: normalizedDefaultModel,
+          quotaPlan: isLegacyUnsyncedFree
+            ? { ...DEFAULT_SETTINGS.quotaPlan, bonusPools: [] }
+            : {
+                ...DEFAULT_SETTINGS.quotaPlan,
+                ...(loadedQuota || {}),
+                bonusPools: Array.isArray(loadedQuota?.bonusPools) ? loadedQuota!.bonusPools : [],
+              },
         },
       };
     } catch {
@@ -233,12 +256,16 @@ export class AppStore {
 
     let todayCredits = 0;
     let cycleTracked = 0;
+    let sinceSyncTracked = 0;
     let totalCredits = 0;
     const byModelMap = new Map<string, { credits: number; turns: number }>();
 
     for (const rec of this.state.usageRecords) {
       totalCredits += rec.credits;
       if (rec.timestamp >= todayStart) todayCredits += rec.credits;
+      if (plan.syncedAt && rec.timestamp > plan.syncedAt) {
+        sinceSyncTracked += rec.credits;
+      }
       if (rec.timestamp >= cycleStart) {
         cycleTracked += rec.credits;
         const prev = byModelMap.get(rec.modelId) || { credits: 0, turns: 0 };
@@ -249,9 +276,37 @@ export class AppStore {
       }
     }
 
-    const cycleCredits = cycleTracked + (plan.manualBaselineUsed || 0);
-    const monthlyLimit = Math.max(0, plan.monthlyCreditLimit || 0);
-    const remainingCredits = Math.max(0, monthlyLimit - cycleCredits);
+    const synced = Boolean(plan.syncedAt) || plan.monthlyCreditLimit > 0 || (plan.bonusPools?.length || 0) > 0;
+    const planLimit = Math.max(0, plan.monthlyCreditLimit || 0);
+    // Distribute post-sync credits: first consume remaining plan credits, then overflow into bonus pools
+    let deltaToConsume = plan.syncedAt ? sinceSyncTracked : cycleTracked + (plan.manualBaselineUsed || 0);
+
+    const baseUsedStart = plan.syncedAt ? plan.planUsedAtSync || 0 : 0;
+    const planHeadroom = Math.max(0, planLimit - baseUsedStart);
+    const planExtra = Math.min(planHeadroom, deltaToConsume);
+    const planUsed = baseUsedStart + planExtra;
+    deltaToConsume = Math.max(0, deltaToConsume - planExtra);
+
+    const bonusPools = (plan.bonusPools || []).map((pool) => {
+      const poolHeadroom = Math.max(0, pool.limit - pool.used);
+      const poolExtra = Math.min(poolHeadroom, deltaToConsume);
+      deltaToConsume = Math.max(0, deltaToConsume - poolExtra);
+      const nextUsed = Number((pool.used + poolExtra).toFixed(4));
+      const remaining = Number(Math.max(0, pool.limit - nextUsed).toFixed(4));
+      return {
+        ...pool,
+        used: nextUsed,
+        remaining,
+      };
+    });
+
+    const bonusTotalLimit = bonusPools.reduce((sum, p) => sum + p.limit, 0);
+    const bonusTotalUsed = bonusPools.reduce((sum, p) => sum + p.used, 0);
+    const bonusTotalRemaining = bonusPools.reduce((sum, p) => sum + p.remaining, 0);
+    const planRemaining = Math.max(0, planLimit - planUsed);
+    const remainingCredits = planRemaining + bonusTotalRemaining;
+    const monthlyLimit = planLimit + bonusTotalLimit;
+    const cycleCredits = planUsed + bonusTotalUsed + (plan.syncedAt ? 0 : deltaToConsume);
 
     const byModel = Array.from(byModelMap.entries())
       .map(([modelId, info]) => ({
@@ -262,11 +317,21 @@ export class AppStore {
       .sort((a, b) => b.credits - a.credits);
 
     return {
+      synced,
+      planName: plan.planName,
+      resetsOnLabel: plan.resetsOnLabel,
       todayCredits: Number(todayCredits.toFixed(4)),
       cycleCredits: Number(cycleCredits.toFixed(4)),
       totalCredits: Number(totalCredits.toFixed(4)),
+      planUsed: Number(planUsed.toFixed(4)),
+      planLimit: Number(planLimit.toFixed(4)),
+      bonusPools,
+      bonusTotalLimit: Number(bonusTotalLimit.toFixed(4)),
+      bonusTotalUsed: Number(bonusTotalUsed.toFixed(4)),
+      bonusTotalRemaining: Number(bonusTotalRemaining.toFixed(4)),
       remainingCredits: Number(remainingCredits.toFixed(4)),
-      monthlyLimit,
+      monthlyLimit: Number(monthlyLimit.toFixed(4)),
+      syncedAt: plan.syncedAt,
       byModel,
       recentRecords: this.state.usageRecords.slice(0, 50),
     };
