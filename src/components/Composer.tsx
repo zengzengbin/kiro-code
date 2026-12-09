@@ -16,6 +16,8 @@ import {
 import type { KiroModelOption, PermissionMode, SlashCommand } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 
+const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 const EFFORT_LABELS: Record<string, string> = {
   low: '低思考',
   medium: '中思考',
@@ -241,7 +243,19 @@ export const Composer: React.FC = () => {
     for (const m of threadModels[activeThread.id] || []) {
       if (!isClaude55(m.id)) continue;
       const prev = map.get(m.id);
-      map.set(m.id, { ...prev, ...m });
+      map.set(m.id, {
+        ...prev,
+        ...m,
+        contextWindowTokens: m.contextWindowTokens ?? prev?.contextWindowTokens,
+        rateMultiplier: m.rateMultiplier ?? prev?.rateMultiplier,
+        rateUnit: m.rateUnit ?? prev?.rateUnit,
+        description: m.description ?? prev?.description,
+        effortLevels:
+          m.effortLevels && m.effortLevels.length > 0
+            ? m.effortLevels
+            : prev?.effortLevels || DEFAULT_EFFORT_LEVELS,
+        defaultEffortLevel: m.defaultEffortLevel ?? prev?.defaultEffortLevel,
+      });
     }
     if (map.size === 0) {
       map.set('claude-opus-5.5', {
@@ -249,15 +263,15 @@ export const Composer: React.FC = () => {
         name: 'claude-opus-5.5',
         contextWindowTokens: 1_000_000,
         rateMultiplier: 2.0,
-        effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffortLevel: 'high',
+        effortLevels: DEFAULT_EFFORT_LEVELS,
+        defaultEffortLevel: 'medium',
       });
       map.set('claude-sonnet-5.5', {
         id: 'claude-sonnet-5.5',
         name: 'claude-sonnet-5.5',
         contextWindowTokens: 1_000_000,
         rateMultiplier: 1.3,
-        effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        effortLevels: DEFAULT_EFFORT_LEVELS,
         defaultEffortLevel: 'high',
       });
       map.set('claude-haiku-5.5', {
@@ -265,6 +279,8 @@ export const Composer: React.FC = () => {
         name: 'claude-haiku-5.5',
         contextWindowTokens: 1_000_000,
         rateMultiplier: 0.06,
+        effortLevels: DEFAULT_EFFORT_LEVELS,
+        defaultEffortLevel: 'medium',
       });
     }
     return Array.from(map.values());
@@ -279,8 +295,14 @@ export const Composer: React.FC = () => {
   const effortOptions =
     (effortState?.effortOptions && effortState.effortOptions.length > 0
       ? effortState.effortOptions
-      : selectedModel?.effortLevels) || [];
-  const currentEffort = activeThread.effortLevel || effortState?.currentEffort || selectedModel?.defaultEffortLevel || effortOptions[0];
+      : selectedModel?.effortLevels && selectedModel.effortLevels.length > 0
+        ? selectedModel.effortLevels
+        : DEFAULT_EFFORT_LEVELS);
+  const currentEffort =
+    activeThread.effortLevel ||
+    effortState?.currentEffort ||
+    selectedModel?.defaultEffortLevel ||
+    effortOptions[0];
   const ctxUsage = threadContextUsage[activeThread.id] || null;
   const modelMaxTokens = selectedModel?.contextWindowTokens || ctxUsage?.modelMaxTokens || 1_000_000;
   const effectiveLimitTokens = activeThread.contextLimitTokens

@@ -5,16 +5,17 @@
 ## 已完成
 
 - 完成阶段 4 修复（浮层防遮挡、Junction 25 技能识别、仅留 Claude 5.5、单实例防多开、托盘常驻、官方赠送积分同步） — 证据：提交 `83fa8ff`
-- 全界面统一将“线程 / 新建线程”改为更直观的“会话 / 新建会话” — 证据：`src/components/Sidebar.tsx` 等 8 个前端组件与 `electron/` 同步更新
-- 实现仿 `agy-title` 后台低耗自动命名（`qwen3-coder-next` 0.05x 优先、`effort=low`、手动改名锁） — 证据：`electron/acp/titleGenerator.ts`
-- 侧边栏新增一键「✨ 智能重命名」并补充自动命名清洗单测 — 证据：`tests/core.test.ts`（5/5 通过）与 `npm run typecheck` / `npm run build` 通过
+- 全界面统一改称“会话 / 新建会话”并上线仿 `agy-title` 独立低耗模型自动命名与一键重命名 — 证据：提交 `b00610e`
+- 修复 Claude 5.5 全系（含 Haiku 5.5）思考强度不可选问题并消除 ACP 初始化与切模型重置竞态 — 证据：`discovery.ts`、`manager.ts`、`Composer.tsx`、`useAppStore.ts`
+- 补充 Claude 5.5 全系 5 档思考强度单测并完成校验与重新打包 — 证据：`npm run typecheck`、`npm test`（6/6 通过）、`npm run build` 与 `electron-builder` 通过
 
 ## 正在做
 
-- 阶段 5 收尾：已通过全部代码与文档校验，正在打包新版 `.exe` 并提交 Git
-- 下一步：用户双击桌面 `Kiro Code` 体验“新建会话”与后台低耗自动命名
+- 无（阶段 5 思考强度热修已完成，等待用户实机验收新版 `Kiro Code`）
+- 下一步：用户双击桌面 `Kiro Code` 验证 Opus / Sonnet / Haiku 5.5 思考强度切换、自动命名与赠送积分同步
 
 ## 待验证
 
+- 实机切换 `claude-opus-5.5` / `claude-sonnet-5.5` / `claude-haiku-5.5` 验证 5 档思考强度持久生效
 - 实机发起新会话验证后台自动命名刷新速度与左侧栏 `emoji 对象｜目标` 展示效果
 - 【待决策】后续是否继续增强 Worktree 一键合并、Kiro MCP 可视化管理或左右分栏 Diff

@@ -134,6 +134,12 @@ export function isAllowedClaude55Model(modelId: string): boolean {
   return /^claude-(opus|sonnet|haiku)-5\.5$/i.test(modelId.trim());
 }
 
+export const CLAUDE_55_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export function getDefaultClaude55Effort(modelId: string): string {
+  return /^claude-sonnet-5\.5$/i.test(modelId.trim()) ? 'high' : 'medium';
+}
+
 const FALLBACK_CLAUDE_55_MODELS: KiroModelOption[] = [
   {
     id: 'claude-opus-5.5',
@@ -142,8 +148,8 @@ const FALLBACK_CLAUDE_55_MODELS: KiroModelOption[] = [
     contextWindowTokens: 1_000_000,
     rateMultiplier: 2.0,
     rateUnit: 'Credit',
-    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-    defaultEffortLevel: 'high',
+    effortLevels: CLAUDE_55_EFFORT_LEVELS,
+    defaultEffortLevel: 'medium',
   },
   {
     id: 'claude-sonnet-5.5',
@@ -152,7 +158,7 @@ const FALLBACK_CLAUDE_55_MODELS: KiroModelOption[] = [
     contextWindowTokens: 1_000_000,
     rateMultiplier: 1.3,
     rateUnit: 'Credit',
-    effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    effortLevels: CLAUDE_55_EFFORT_LEVELS,
     defaultEffortLevel: 'high',
   },
   {
@@ -162,6 +168,8 @@ const FALLBACK_CLAUDE_55_MODELS: KiroModelOption[] = [
     contextWindowTokens: 1_000_000,
     rateMultiplier: 0.06,
     rateUnit: 'Credit',
+    effortLevels: CLAUDE_55_EFFORT_LEVELS,
+    defaultEffortLevel: 'medium',
   },
 ];
 
@@ -193,7 +201,7 @@ export async function listKiroModels(customPath?: string): Promise<{
     const models: KiroModelOption[] = (parsed.models || [])
       .map((m) => {
         const id = m.model_id || m.model_name || '';
-        const supportsEffort = /^claude-(opus|sonnet)-5\.5$/i.test(id);
+        const supportsEffort = isAllowedClaude55Model(id);
         return {
           id,
           name: m.model_name || m.model_id || '',
@@ -202,7 +210,7 @@ export async function listKiroModels(customPath?: string): Promise<{
           rateMultiplier: m.rate_multiplier,
           rateUnit: m.rate_unit,
           ...(supportsEffort
-            ? { effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffortLevel: 'high' }
+            ? { effortLevels: CLAUDE_55_EFFORT_LEVELS, defaultEffortLevel: getDefaultClaude55Effort(id) }
             : {}),
         };
       })

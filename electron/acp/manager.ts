@@ -15,7 +15,12 @@ import type {
   ToolDiffBlock,
   ToolLocation,
 } from '@shared/types';
-import { findKiroBinary, isAllowedClaude55Model } from '../kiro/discovery';
+import {
+  CLAUDE_55_EFFORT_LEVELS,
+  findKiroBinary,
+  getDefaultClaude55Effort,
+  isAllowedClaude55Model,
+} from '../kiro/discovery';
 import type { AppStore } from '../storage/store';
 import { AcpProcessClient } from './client';
 import { isCompliantTitle, isMeaningfulForTitle, SessionTitleGenerator } from './titleGenerator';
@@ -37,6 +42,7 @@ interface ThreadRuntime {
   contextUsage: ThreadContextUsage | null;
   autoCompacting: boolean;
   lastAutoCompactAt: number;
+  initializingConfig: boolean;
 }
 
 function safeStringify(val: unknown): string | undefined {
@@ -226,50 +232,77 @@ export class AcpSessionManager {
       contextUsage: existing?.contextUsage || null,
       autoCompacting: false,
       lastAutoCompactAt: 0,
+      initializingConfig: true,
     };
 
     this.runtimes.set(thread.id, runtime);
-    await runtime.client.start();
+    try {
+      await runtime.client.start();
 
-    if (runtime.client.sessionId) {
-      this.store.updateThread(thread.id, { acpSessionId: runtime.client.sessionId });
-    }
-
-    // Parse advertised models or configOptions if session/new returned them
-    const sessionRes = runtime.client.sessionNewResult;
-    if (Array.isArray(sessionRes?.configOptions)) {
-      this.applyConfigOptions(thread.id, runtime, sessionRes.configOptions as Array<Record<string, unknown>>);
-    }
-    const modelsObj = sessionRes?.models as
-      | { availableModels?: Array<{ modelId?: string; id?: string; name?: string; description?: string }>; currentModelId?: string }
-      | undefined;
-    if (modelsObj?.availableModels && Array.isArray(modelsObj.availableModels)) {
-      runtime.models = modelsObj.availableModels
-        .map((m) => ({
-          id: m.modelId || m.id || '',
-          name: m.name || m.modelId || m.id || '',
-          description: m.description,
-        }))
-        .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
-      this.emit({
-        threadId: thread.id,
-        type: 'models_updated',
-        payload: { models: runtime.models, currentModelId: modelsObj.currentModelId },
-      });
-    }
-
-    const desiredModel =
-      thread.modelId && isAllowedClaude55Model(thread.modelId)
-        ? thread.modelId
-        : this.store.getSettings().defaultModel || 'claude-sonnet-5.5';
-    if (desiredModel) {
-      const res = await runtime.client.setModel(desiredModel);
-      if (res && Array.isArray(res.configOptions)) {
-        this.applyConfigOptions(thread.id, runtime, res.configOptions as Array<Record<string, unknown>>);
+      if (runtime.client.sessionId) {
+        this.store.updateThread(thread.id, { acpSessionId: runtime.client.sessionId });
       }
-    }
-    if (thread.effortLevel) {
-      await runtime.client.setEffortLevel(thread.effortLevel);
+
+      // Parse advertised models from session/new (skip effort until desired model is selected)
+      const sessionRes = runtime.client.sessionNewResult;
+      if (Array.isArray(sessionRes?.configOptions)) {
+        this.applyConfigOptions(
+          thread.id,
+          runtime,
+          sessionRes.configOptions as Array<Record<string, unknown>>,
+          { skipEffort: true }
+        );
+      }
+      const modelsObj = sessionRes?.models as
+        | { availableModels?: Array<{ modelId?: string; id?: string; name?: string; description?: string }>; currentModelId?: string }
+        | undefined;
+      if (modelsObj?.availableModels && Array.isArray(modelsObj.availableModels)) {
+        runtime.models = modelsObj.availableModels
+          .map((m) => {
+            const id = m.modelId || m.id || '';
+            return {
+              id,
+              name: m.name || m.modelId || m.id || '',
+              description: m.description,
+              effortLevels: CLAUDE_55_EFFORT_LEVELS,
+              defaultEffortLevel: getDefaultClaude55Effort(id),
+            };
+          })
+          .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
+        this.emit({
+          threadId: thread.id,
+          type: 'models_updated',
+          payload: { models: runtime.models, currentModelId: modelsObj.currentModelId },
+        });
+      }
+
+      const latestThread = this.store.getThread(thread.id) || thread;
+      const desiredModel =
+        latestThread.modelId && isAllowedClaude55Model(latestThread.modelId)
+          ? latestThread.modelId
+          : this.store.getSettings().defaultModel || 'claude-sonnet-5.5';
+      const desiredEffort = latestThread.effortLevel;
+
+      let finalConfigOptions: Array<Record<string, unknown>> | null = null;
+      if (desiredModel) {
+        const res = await runtime.client.setModel(desiredModel);
+        if (res && Array.isArray(res.configOptions)) {
+          finalConfigOptions = res.configOptions as Array<Record<string, unknown>>;
+        }
+      }
+      if (desiredEffort) {
+        const effRes = await runtime.client.setEffortLevel(desiredEffort);
+        if (effRes && Array.isArray(effRes.configOptions)) {
+          finalConfigOptions = effRes.configOptions as Array<Record<string, unknown>>;
+        }
+      }
+      runtime.initializingConfig = false;
+      if (finalConfigOptions) {
+        this.applyConfigOptions(thread.id, runtime, finalConfigOptions);
+      }
+    } catch (err) {
+      runtime.initializingConfig = false;
+      throw err;
     }
 
     return runtime;
@@ -357,9 +390,20 @@ export class AcpSessionManager {
     this.store.updateThread(threadId, { modelId });
     const rt = this.runtimes.get(threadId);
     if (rt?.client.isAlive) {
+      const savedEffort = this.store.getThread(threadId)?.effortLevel;
       const res = await rt.client.setModel(modelId);
-      if (res && Array.isArray(res.configOptions)) {
-        this.applyConfigOptions(threadId, rt, res.configOptions as Array<Record<string, unknown>>);
+      let configOptions =
+        res && Array.isArray(res.configOptions)
+          ? (res.configOptions as Array<Record<string, unknown>>)
+          : null;
+      if (savedEffort) {
+        const effRes = await rt.client.setEffortLevel(savedEffort);
+        if (effRes && Array.isArray(effRes.configOptions)) {
+          configOptions = effRes.configOptions as Array<Record<string, unknown>>;
+        }
+      }
+      if (configOptions) {
+        this.applyConfigOptions(threadId, rt, configOptions);
       }
     }
   }
@@ -369,12 +413,21 @@ export class AcpSessionManager {
     const rt = this.runtimes.get(threadId);
     if (rt) {
       rt.currentEffort = effortLevel;
+      if (rt.effortOptions.length === 0) {
+        rt.effortOptions = [...CLAUDE_55_EFFORT_LEVELS];
+      }
       if (rt.client.isAlive) {
         const res = await rt.client.setEffortLevel(effortLevel);
         if (res && Array.isArray(res.configOptions)) {
           this.applyConfigOptions(threadId, rt, res.configOptions as Array<Record<string, unknown>>);
+          return;
         }
       }
+      this.emit({
+        threadId,
+        type: 'effort_updated',
+        payload: { effortOptions: rt.effortOptions, currentEffort: effortLevel },
+      });
     }
   }
 
@@ -524,34 +577,48 @@ export class AcpSessionManager {
   private applyConfigOptions(
     threadId: string,
     rt: ThreadRuntime,
-    configOptions: Array<Record<string, unknown>>
+    configOptions: Array<Record<string, unknown>>,
+    options?: { skipEffort?: boolean }
   ): void {
     const modelOpt = configOptions.find((c) => c.id === 'model' || c.category === 'model');
     if (modelOpt && Array.isArray(modelOpt.options)) {
       const parsedModels: KiroModelOption[] = (modelOpt.options as Array<Record<string, unknown>>)
         .map((opt) => {
+          const id = String(opt.value || '');
           const meta = ((opt._meta as Record<string, unknown> | undefined)?.kiro || {}) as Record<string, unknown>;
-          return {
-            id: String(opt.value || ''),
+          const parsed: KiroModelOption = {
+            id,
             name: String(opt.name || opt.value || ''),
-            description: typeof opt.description === 'string' ? opt.description : undefined,
-            rateMultiplier: typeof meta.rateMultiplier === 'number' ? meta.rateMultiplier : undefined,
-            rateUnit: typeof meta.rateUnit === 'string' ? meta.rateUnit : undefined,
-            effortLevels: Array.isArray(meta.effortLevels) ? meta.effortLevels.map(String) : undefined,
-            defaultEffortLevel: typeof meta.defaultEffortLevel === 'string' ? meta.defaultEffortLevel : undefined,
+            effortLevels:
+              Array.isArray(meta.effortLevels) && meta.effortLevels.length > 0
+                ? meta.effortLevels.map(String)
+                : CLAUDE_55_EFFORT_LEVELS,
+            defaultEffortLevel:
+              typeof meta.defaultEffortLevel === 'string'
+                ? meta.defaultEffortLevel
+                : getDefaultClaude55Effort(id),
           };
+          if (typeof opt.description === 'string') parsed.description = opt.description;
+          if (typeof meta.rateMultiplier === 'number') parsed.rateMultiplier = meta.rateMultiplier;
+          if (typeof meta.rateUnit === 'string') parsed.rateUnit = meta.rateUnit;
+          return parsed;
         })
         .filter((m) => Boolean(m.id) && isAllowedClaude55Model(m.id));
       if (parsedModels.length > 0) {
         rt.models = parsedModels;
         const rawCurrent = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : undefined;
-        const currentModelId = rawCurrent && isAllowedClaude55Model(rawCurrent) ? rawCurrent : undefined;
+        const currentModelId =
+          !rt.initializingConfig && rawCurrent && isAllowedClaude55Model(rawCurrent) ? rawCurrent : undefined;
         this.emit({
           threadId,
           type: 'models_updated',
           payload: { models: parsedModels, currentModelId },
         });
       }
+    }
+
+    if (options?.skipEffort || rt.initializingConfig) {
+      return;
     }
 
     const effortOpt = configOptions.find((c) => c.id === 'effortLevel' || c.category === 'thought_level');
@@ -568,13 +635,16 @@ export class AcpSessionManager {
         payload: { effortOptions: levels, currentEffort },
       });
     } else if (modelOpt) {
-      rt.effortOptions = [];
-      rt.currentEffort = undefined;
-      this.emit({
-        threadId,
-        type: 'effort_updated',
-        payload: { effortOptions: [], currentEffort: undefined },
-      });
+      // Ignore transient config updates when Kiro CLI is still on 'auto' before switching to Claude 5.5
+      const rawCurrent = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : '';
+      if (rawCurrent && isAllowedClaude55Model(rawCurrent)) {
+        rt.effortOptions = [...CLAUDE_55_EFFORT_LEVELS];
+        this.emit({
+          threadId,
+          type: 'effort_updated',
+          payload: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
+        });
+      }
     }
   }
 

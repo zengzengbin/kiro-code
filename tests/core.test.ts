@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { isCompliantTitle, isMeaningfulForTitle, sanitizeGeneratedTitle } from '../electron/acp/titleGenerator';
-import { discoverKiroResources, isAllowedClaude55Model } from '../electron/kiro/discovery';
+import {
+  CLAUDE_55_EFFORT_LEVELS,
+  discoverKiroResources,
+  getDefaultClaude55Effort,
+  isAllowedClaude55Model,
+  listKiroModels,
+} from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
 
 vi.mock('electron', () => ({
@@ -182,5 +188,17 @@ describe('agy-title style session auto-naming helpers', () => {
     expect(sanitizeGeneratedTitle('标题：🛠️Kiro CLI | 适配自动命名')).toBe('🛠️ Kiro CLI｜适配自动命名');
     expect(isCompliantTitle('🐛 Electron托盘｜修复最小化')).toBe(true);
     expect(isCompliantTitle('普通无分隔符标题')).toBe(false);
+  });
+});
+
+describe('Claude 5.5 reasoning effort metadata', () => {
+  it('exposes full 5-level effort options for opus, sonnet, and haiku', async () => {
+    const res = await listKiroModels('__nonexistent_binary__');
+    const ids = res.models.map((m) => m.id);
+    expect(ids).toEqual(['claude-opus-5.5', 'claude-sonnet-5.5', 'claude-haiku-5.5']);
+    for (const m of res.models) {
+      expect(m.effortLevels).toEqual(CLAUDE_55_EFFORT_LEVELS);
+      expect(m.defaultEffortLevel).toBe(getDefaultClaude55Effort(m.id));
+    }
   });
 });

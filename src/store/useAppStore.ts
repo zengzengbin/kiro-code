@@ -489,17 +489,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setThreadEffort: async (threadId, effortLevel) => {
+    const labels: Record<string, string> = {
+      low: '低思考',
+      medium: '中思考',
+      high: '高思考',
+      xhigh: '超高思考',
+      max: '极限思考',
+    };
     await window.kiroApi.switchEffort(threadId, effortLevel);
-    set((s) => ({
-      threads: s.threads.map((t) => (t.id === threadId ? { ...t, effortLevel } : t)),
-      threadEfforts: {
-        ...s.threadEfforts,
-        [threadId]: {
-          effortOptions: s.threadEfforts[threadId]?.effortOptions || [],
-          currentEffort: effortLevel,
+    set((s) => {
+      const existingOpts = s.threadEfforts[threadId]?.effortOptions;
+      return {
+        threads: s.threads.map((t) => (t.id === threadId ? { ...t, effortLevel } : t)),
+        threadEfforts: {
+          ...s.threadEfforts,
+          [threadId]: {
+            effortOptions:
+              existingOpts && existingOpts.length > 0
+                ? existingOpts
+                : ['low', 'medium', 'high', 'xhigh', 'max'],
+            currentEffort: effortLevel,
+          },
         },
-      },
-    }));
+      };
+    });
+    get().showToast(`已切换思考强度：${labels[effortLevel] || effortLevel}`);
   },
 
   setThreadContextLimit: async (threadId, limitTokens) => {
@@ -792,6 +806,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         effortOptions: string[];
         currentEffort?: string;
       };
+      if (!effortOptions || effortOptions.length === 0) return;
       set((s) => ({
         threadEfforts: { ...s.threadEfforts, [threadId]: { effortOptions, currentEffort } },
         threads: currentEffort
