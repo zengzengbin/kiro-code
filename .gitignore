@@ -15,3 +15,7 @@ coverage/
 *.pfx
 credentials*.json
 ~$*
+
+AGENTS.md
+docs/handoff.md
+scripts/check_handoff.py
