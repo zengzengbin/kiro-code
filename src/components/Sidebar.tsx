@@ -13,7 +13,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { Thread } from '@shared/types';
+import type { Project, Thread } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 
 function formatRelativeTime(ts: number): string {
@@ -81,17 +81,21 @@ export const Sidebar: React.FC = () => {
     folderPath: string;
     thread?: Thread;
   } | null>(null);
-  const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { kind: 'thread'; thread: Thread }
+    | { kind: 'project'; project: Project; threadCount: number }
+    | null
+  >(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!pendingDeleteThread) return;
+    if (!pendingDelete) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPendingDeleteThread(null);
+      if (e.key === 'Escape') setPendingDelete(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingDeleteThread]);
+  }, [pendingDelete]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -291,7 +295,11 @@ export const Sidebar: React.FC = () => {
                     )}
                     <button
                       type="button"
-                      onClick={() => void deleteProject(project.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const threadCount = threads.filter((t) => t.projectId === project.id).length;
+                        setPendingDelete({ kind: 'project', project, threadCount });
+                      }}
                       title="从列表移除项目（不删除本地文件）"
                       className="apple-press rounded-md p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
                     >
@@ -398,7 +406,7 @@ export const Sidebar: React.FC = () => {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setPendingDeleteThread(thread);
+                                    setPendingDelete({ kind: 'thread', thread });
                                   }}
                                   title={thread.mode === 'worktree' ? '删除会话并清理 Worktree' : '删除会话'}
                                   className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-rose-500"
@@ -564,7 +572,7 @@ export const Sidebar: React.FC = () => {
                 onClick={() => {
                   const target = contextMenu.thread!;
                   setContextMenu(null);
-                  setPendingDeleteThread(target);
+                  setPendingDelete({ kind: 'thread', thread: target });
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
               >
@@ -576,26 +584,41 @@ export const Sidebar: React.FC = () => {
         </div>
       )}
 
-      {pendingDeleteThread && (
+      {pendingDelete && (
         <div
           className="apple-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs dark:bg-black/55"
-          onClick={() => setPendingDeleteThread(null)}
+          onClick={() => setPendingDelete(null)}
         >
           <div
             className="apple-modal-panel w-full max-w-sm rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              {pendingDeleteThread.mode === 'worktree' ? '确认删除会话并清理 Worktree？' : '确认删除会话？'}
-            </h3>
-            <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-              即将永久删除会话「<span className="font-medium text-[var(--text-primary)]">{pendingDeleteThread.title}</span>」的聊天记录与关联图片附件
-              {pendingDeleteThread.mode === 'worktree' ? '，并清理对应的 Git Worktree 目录' : ''}，此操作无法撤销。
-            </p>
+            {pendingDelete.kind === 'thread' ? (
+              <>
+                <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  {pendingDelete.thread.mode === 'worktree' ? '确认删除会话并清理 Worktree？' : '确认删除会话？'}
+                </h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  即将永久删除会话「<span className="font-medium text-[var(--text-primary)]">{pendingDelete.thread.title}</span>」的聊天记录与关联图片附件
+                  {pendingDelete.thread.mode === 'worktree' ? '，并清理对应的 Git Worktree 目录' : ''}，此操作无法撤销。
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">确认移除项目？</h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  即将从 Kiro Code 移除项目「<span className="font-medium text-[var(--text-primary)]">{pendingDelete.project.name}</span>」
+                  {pendingDelete.threadCount > 0
+                    ? `及其全部 ${pendingDelete.threadCount} 个会话记录与关联附件`
+                    : '及其会话记录'}
+                  （不会删除本地硬盘上的项目源码文件夹），此操作无法撤销。
+                </p>
+              </>
+            )}
             <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPendingDeleteThread(null)}
+                onClick={() => setPendingDelete(null)}
                 className="apple-press rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
                 取消
@@ -603,13 +626,17 @@ export const Sidebar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const target = pendingDeleteThread;
-                  setPendingDeleteThread(null);
-                  void deleteThread(target.id, target.mode === 'worktree');
+                  const target = pendingDelete;
+                  setPendingDelete(null);
+                  if (target.kind === 'thread') {
+                    void deleteThread(target.thread.id, target.thread.mode === 'worktree');
+                  } else {
+                    void deleteProject(target.project.id);
+                  }
                 }}
                 className="apple-press rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-rose-700"
               >
-                确认删除
+                {pendingDelete.kind === 'project' ? '确认移除' : '确认删除'}
               </button>
             </div>
           </div>
