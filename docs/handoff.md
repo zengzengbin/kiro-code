@@ -6,8 +6,8 @@
 
 - 启动进首页、右栏收起、窗口适中并记忆、静默托盘、左下角账号、新会话记住模型/思考/权限 — 证据：提交 `41da72a`、`54023f1`
 - 修复 kiro-cli 3.10 下 ACP 无法启动（显式 v3 引擎），`session/load` 续接上下文，空闲 20 分钟回收进程，中文加粗渲染 — 证据：提交 `caab147`
-- 首页加入常用指令与 Kiro Skills 快捷入口（点击填入输入框可再编辑），文件面板 `@引用` 在首页改为追加 — 证据：`src/components/ThreadView.tsx`、`Composer.tsx`，打包版实测点击后输入框已填入
-- 弹窗支持 Esc 关闭、回复可一键复制、启动检测期间显示“检测中”不再误报未登录 — 证据：`src/utils/useEscapeKey.ts`、`ThreadView.tsx`、`TitleBar.tsx`，打包版实测 Esc 关闭设置、复制按钮可用
+- 首页常用指令与 Skills 快捷入口、弹窗 Esc 关闭、回复一键复制、启动“检测中”状态 — 证据：提交 `1f23708`
+- 首页输入框补上 `/` 技能补全弹窗（与会话页共用组件，首页不列需会话的内置命令） — 证据：`src/components/Composer.tsx`，打包版实测首页 `/front` 回车补全为 `/frontend-design`、会话页 `/cle` 出 `/clear`
 - 完成全量校验与重打包 — 证据：`npm run typecheck`、`npm test` 9/9、`npm run package:win` 通过
 
 ## 正在做

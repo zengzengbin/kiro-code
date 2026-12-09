@@ -77,6 +77,61 @@ const SOURCE_BADGE: Record<SlashCommand['source'], { label: string; cls: string 
   builtin: { label: '内置', cls: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]' },
 };
 
+/** Leading `/query` with no whitespace yet → the query (possibly empty); otherwise null. */
+function getSlashQuery(text: string): string | null {
+  const m = text.match(/^\/([^\s]*)$/);
+  return m ? m[1] : null;
+}
+
+function filterSlashCommands(commands: SlashCommand[], query: string | null): SlashCommand[] {
+  if (query === null) return [];
+  const q = query.toLowerCase();
+  return commands
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
+    .slice(0, 12);
+}
+
+const SlashPopover: React.FC<{
+  items: SlashCommand[];
+  selectedIndex: number;
+  onHover: (idx: number) => void;
+  onPick: (cmd: SlashCommand) => void;
+}> = ({ items, selectedIndex, onHover, onPick }) => (
+  <div className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xl">
+    <div className="flex items-center justify-between border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+      <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+        <Sparkles className="h-3 w-3" />
+        <span>Kiro 技能与斜杠命令</span>
+      </span>
+      <span>↑↓ 选择 · Tab/Enter 确认</span>
+    </div>
+    <div className="max-h-64 overflow-y-auto p-1">
+      {items.map((cmd, idx) => {
+        const badge = SOURCE_BADGE[cmd.source];
+        const selected = idx === selectedIndex;
+        return (
+          <button
+            key={`${cmd.source}-${cmd.name}`}
+            type="button"
+            onMouseEnter={() => onHover(idx)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPick(cmd)}
+            className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+              selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-mono font-semibold text-[var(--text-primary)]">/{cmd.name}</span>
+              <span className="truncate text-[11.5px] text-[var(--text-secondary)]">{cmd.description}</span>
+            </div>
+            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
+
 /** Keep ONLY Claude 5.5 series models per user preference (thread-reported metadata wins). */
 function getClaude55Models(globalModels: KiroModelOption[], threadScoped: KiroModelOption[]): KiroModelOption[] {
   const isClaude55 = (id: string) => /^claude-(opus|sonnet|haiku)-5\.5$/i.test(id);
@@ -150,6 +205,23 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
   const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // Skills / steering only: GUI built-ins (/clear, /diff…) need an existing thread
+  const localSlashCommands = useAppStore((s) => s.localSlashCommands);
+  const homeSlashCommands = useMemo(
+    () => localSlashCommands.filter((c) => c.source !== 'builtin'),
+    [localSlashCommands]
+  );
+  const slashQuery = getSlashQuery(text);
+  const filteredSlash = useMemo(() => filterSlashCommands(homeSlashCommands, slashQuery), [homeSlashCommands, slashQuery]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashQuery]);
+  const applySlashCommand = (cmd: SlashCommand) => {
+    setText(`/${cmd.name} `);
+    textareaRef.current?.focus();
+  };
+
   useEffect(() => {
     textareaRef.current?.focus();
   }, [projectId]);
@@ -198,6 +270,14 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
   return (
     <div className="shrink-0 px-5 pb-4 pt-1">
       <div className="relative mx-auto max-w-3xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xs transition focus-within:border-[var(--border-strong)]">
+        {filteredSlash.length > 0 && (
+          <SlashPopover
+            items={filteredSlash}
+            selectedIndex={slashIndex}
+            onHover={setSlashIndex}
+            onPick={applySlashCommand}
+          />
+        )}
         <textarea
           ref={textareaRef}
           rows={2}
@@ -205,12 +285,31 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
           disabled={busy}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.nativeEvent.isComposing) return;
+            if (filteredSlash.length > 0) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                setSlashIndex((i) => (i + step + filteredSlash.length) % filteredSlash.length);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                applySlashCommand(filteredSlash[slashIndex] ?? filteredSlash[0]);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setText('');
+                return;
+              }
+            }
+            if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               void handleSubmit();
             }
           }}
-          placeholder="描述要完成的任务，发送后自动新建会话…"
+          placeholder="描述要完成的任务，输入 / 调用技能，发送后自动新建会话…"
           className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">
@@ -384,18 +483,8 @@ export const Composer: React.FC = () => {
   }, [localSlashCommands, acpSlashCommands, activeThread]);
 
   // Detect leading `/` command popup
-  const slashMatch = useMemo(() => {
-    const m = text.match(/^\/([^\s]*)$/);
-    return m ? m[1] : null;
-  }, [text]);
-
-  const filteredSlash = useMemo(() => {
-    if (slashMatch === null) return [];
-    const q = slashMatch.toLowerCase();
-    return allSlashCommands
-      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
-      .slice(0, 12);
-  }, [slashMatch, allSlashCommands]);
+  const slashMatch = getSlashQuery(text);
+  const filteredSlash = useMemo(() => filterSlashCommands(allSlashCommands, slashMatch), [slashMatch, allSlashCommands]);
 
   useEffect(() => {
     setSlashIndex(0);
@@ -558,44 +647,12 @@ export const Composer: React.FC = () => {
       <div className="relative mx-auto max-w-3xl">
         {/* Slash Command / Skill Popover */}
         {slashMatch !== null && filteredSlash.length > 0 && (
-          <div className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
-              <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-                <Sparkles className="h-3 w-3" />
-                <span>Kiro 技能与斜杠命令</span>
-              </span>
-              <span>↑↓ 选择 · Tab/Enter 确认</span>
-            </div>
-            <div className="max-h-64 overflow-y-auto p-1">
-              {filteredSlash.map((cmd, idx) => {
-                const badge = SOURCE_BADGE[cmd.source];
-                const selected = idx === slashIndex;
-                return (
-                  <button
-                    key={`${cmd.source}-${cmd.name}`}
-                    type="button"
-                    onMouseEnter={() => setSlashIndex(idx)}
-                    onClick={() => applySlashCommand(cmd)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                      selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="font-mono font-semibold text-[var(--text-primary)]">
-                        /{cmd.name}
-                      </span>
-                      <span className="truncate text-[11.5px] text-[var(--text-secondary)]">
-                        {cmd.description}
-                      </span>
-                    </div>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>
-                      {badge.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <SlashPopover
+            items={filteredSlash}
+            selectedIndex={slashIndex}
+            onHover={setSlashIndex}
+            onPick={applySlashCommand}
+          />
         )}
 
         {/* @File Mention Popover */}
