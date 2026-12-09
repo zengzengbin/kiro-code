@@ -32,6 +32,12 @@
 - 环境约束：本机已卸载 Kiro IDE，仅保留 Windows 原生 `kiro-cli`（3.10.0）。
 - 交付形态：Windows `.exe`（NSIS 安装包 + Portable 便携版）及桌面快捷方式。
 
+- 已确认（二期增强）：
+  - 全量真实模型选择（启动即拉取 Kiro CLI 24 个模型含倍率与上下文窗口，支持推理深度切换）
+  - 线程上下文占用可视化（圆形进度环 + 分项 token 明细 + 一键压缩上下文）
+  - 集成式额度与积分中心（每轮 ACP 精确积分统计、套餐剩余计算、校准与 `app.kiro.dev` 官方账单入口）
+  - 7 天 / 14 天 / 30 天自动归档 + 安全磁盘占用清理（严格不触碰项目代码与业务产出）
+
 ### 假设
 
 - 用户日常使用 Windows 11 x64，登录方式以 Google / GitHub / AWS Builder ID 或 Pro Identity Center 为主。
@@ -48,5 +54,5 @@
 |---|---|---|
 | 1 | 完成 Windows `kiro-cli` 安装、卸载 Kiro IDE、搭建 Electron+React+ACP 核心架构与 Codex 三栏 UI、打包首个 `.exe` | `typecheck` / `vitest` / `build` / `package:win` 全通过，打包 EXE 实机启动无报错 |
 | 2 | 完善全界面简体中文汉化、修复登录弹窗拉起浏览器问题、交付新版 `.exe` 与桌面快捷方式 | 登录弹窗支持 4 种方式直拉浏览器/可见终端，新版 EXE 通过冒烟校验，桌面快捷方式可用 |
-| 3 | 用户完成 `kiro-cli login` 后的真实 ACP 端到端联调（流式输出、`/技能名` 调用、工具审批、实时 Diff 刷新与 Worktree 实测） | 真实对话可完成代码修改、权限审批与右侧 Diff 联动，无协议解析异常 |
+| 3 | 实测登录后 V3 ACP 协议联调，上线真实模型/思考深度选择、实时上下文占用与压缩、积分额度中心、7/14天自动归档与安全磁盘清理 | `typecheck` / `vitest`（4/4） / `build` / `package:win` 与 EXE 冒烟全通过 |
 | 4 | 按实测反馈迭代高阶 Codex 体验（Worktree 交接/合并、MCP/Steering 管理面板、分栏 Diff、窗口状态记忆与性能优化） | 每项新增功能具备单元测试或实机验证并通过全量校验 |

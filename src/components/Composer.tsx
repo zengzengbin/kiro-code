@@ -4,15 +4,63 @@ import {
   AtSign,
   Bot,
   Cpu,
+  Gauge,
   ListOrdered,
+  Minimize2,
   Shield,
   Slash,
   Sparkles,
   Square,
   X,
 } from 'lucide-react';
-import type { PermissionMode, SlashCommand } from '@shared/types';
+import type { KiroModelOption, PermissionMode, SlashCommand } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+
+const EFFORT_LABELS: Record<string, string> = {
+  low: '低思考',
+  medium: '中思考',
+  high: '高思考',
+  xhigh: '超高思考',
+  max: '极限思考',
+};
+
+function formatCtxWindow(tokens?: number): string {
+  if (!tokens) return '';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+  return `${Math.round(tokens / 1000)}K`;
+}
+
+function formatModelLabel(m: KiroModelOption): string {
+  const tags: string[] = [];
+  if (typeof m.rateMultiplier === 'number') tags.push(`${m.rateMultiplier}x`);
+  if (m.contextWindowTokens) tags.push(formatCtxWindow(m.contextWindowTokens));
+  return tags.length > 0 ? `${m.name} (${tags.join(' · ')})` : m.name;
+}
+
+function ContextRing({ pct }: { pct: number }) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const r = 6;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - clamped / 100);
+  const stroke =
+    clamped >= 75 ? '#ef4444' : clamped >= 50 ? '#f59e0b' : '#10b981';
+  return (
+    <svg className="h-4 w-4 -rotate-90" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
+      <circle
+        cx="8"
+        cy="8"
+        r={r}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="2"
+        strokeDasharray={circ}
+        strokeDashoffset={offset}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 const PERMISSION_LABELS: Record<PermissionMode, string> = {
   ask: '询问审批',
@@ -39,9 +87,12 @@ export const Composer: React.FC = () => {
     threads,
     activeThreadId,
     agents,
+    globalModels,
     localSlashCommands,
     acpSlashCommands,
     threadModels,
+    threadEfforts,
+    threadContextUsage,
     queues,
     composerDraftInjection,
     consumeComposerInjection,
@@ -51,6 +102,10 @@ export const Composer: React.FC = () => {
     setThreadPermissionMode,
     setThreadAgent,
     setThreadModel,
+    setThreadEffort,
+    setThreadContextLimit,
+    compactSession,
+    showToast,
   } = useAppStore();
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
@@ -59,6 +114,8 @@ export const Composer: React.FC = () => {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionFiles, setMentionFiles] = useState<string[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [customCtxInputK, setCustomCtxInputK] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -135,7 +192,56 @@ export const Composer: React.FC = () => {
 
   const isRunning = activeThread.status === 'running' || activeThread.status === 'waiting-approval';
   const queue = queues[activeThread.id] || [];
-  const models = threadModels[activeThread.id] || [];
+
+  // Merge live ACP models with global `kiro-cli chat --list-models` catalog so users can ALWAYS pick any model
+  const models: KiroModelOption[] = (() => {
+    const map = new Map<string, KiroModelOption>();
+    for (const m of globalModels) map.set(m.id, m);
+    for (const m of threadModels[activeThread.id] || []) {
+      const prev = map.get(m.id);
+      map.set(m.id, { ...prev, ...m });
+    }
+    if (map.size === 0) {
+      map.set('auto', { id: 'auto', name: 'auto', description: '自动选择最佳模型' });
+    }
+    return Array.from(map.values());
+  })();
+
+  const selectedModelId = activeThread.modelId || 'auto';
+  const selectedModel = models.find((m) => m.id === selectedModelId) || models[0];
+  const effortState = threadEfforts[activeThread.id];
+  const effortOptions =
+    (effortState?.effortOptions && effortState.effortOptions.length > 0
+      ? effortState.effortOptions
+      : selectedModel?.effortLevels) || [];
+  const currentEffort = activeThread.effortLevel || effortState?.currentEffort || selectedModel?.defaultEffortLevel || effortOptions[0];
+  const ctxUsage = threadContextUsage[activeThread.id] || null;
+  const modelMaxTokens = selectedModel?.contextWindowTokens || ctxUsage?.modelMaxTokens || 1_000_000;
+  const effectiveLimitTokens = activeThread.contextLimitTokens
+    ? Math.min(activeThread.contextLimitTokens, modelMaxTokens)
+    : modelMaxTokens;
+  const ctxPct = ctxUsage
+    ? effectiveLimitTokens > 0
+      ? Math.min(100, (ctxUsage.totalTokens / effectiveLimitTokens) * 100)
+      : ctxUsage.effectivePercentage
+    : 0;
+  const autoCompactThreshold = ctxUsage?.autoCompactThreshold || 95;
+  const autoCompactTriggerK = Math.round((effectiveLimitTokens * (autoCompactThreshold / 100)) / 1000);
+
+  const applyCustomCtxLimit = () => {
+    const numK = Number.parseFloat(customCtxInputK);
+    if (!Number.isFinite(numK) || numK <= 0) {
+      showToast('请输入有效的上下文大小数值（单位 K，例如 256）', 'error');
+      return;
+    }
+    const tokens = Math.round(numK * 1000);
+    const maxK = Math.floor(modelMaxTokens / 1000);
+    if (tokens > modelMaxTokens) {
+      showToast(`当前模型最大上下文为 ${maxK}K，已自动限制为 ${maxK}K`);
+    }
+    void setThreadContextLimit(activeThread.id, Math.min(tokens, modelMaxTokens));
+    setCustomCtxInputK('');
+  };
 
   const applySlashCommand = (cmd: SlashCommand) => {
     if (cmd.source === 'builtin') {
@@ -377,18 +483,40 @@ export const Composer: React.FC = () => {
                 </select>
               </label>
 
-              {/* Model selector (when ACP exposes available models) */}
-              {models.length > 0 && (
-                <label className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
-                  <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              {/* Model selector (always populated from Kiro CLI model catalog + live ACP) */}
+              <label
+                className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                title={selectedModel?.description || '选择 Kiro 模型'}
+              >
+                <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <select
+                  value={selectedModelId}
+                  onChange={(e) => void setThreadModel(activeThread.id, e.target.value)}
+                  className="max-w-[190px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                >
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                      {formatModelLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {/* Reasoning Effort selector (for models supporting effort levels) */}
+              {effortOptions.length > 0 && (
+                <label
+                  className="flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  title="模型推理思考深度"
+                >
+                  <Gauge className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   <select
-                    value={activeThread.modelId || models[0]?.id || ''}
-                    onChange={(e) => void setThreadModel(activeThread.id, e.target.value)}
-                    className="max-w-[140px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                    value={currentEffort || effortOptions[0]}
+                    onChange={(e) => void setThreadEffort(activeThread.id, e.target.value)}
+                    className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
                   >
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                        {m.name}
+                    {effortOptions.map((lvl) => (
+                      <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                        {EFFORT_LABELS[lvl] || lvl}
                       </option>
                     ))}
                   </select>
@@ -414,8 +542,192 @@ export const Composer: React.FC = () => {
               </label>
             </div>
 
-            {/* Right Send / Stop Controls */}
-            <div className="flex items-center gap-1.5">
+            {/* Right Context Meter + Send / Stop Controls */}
+            <div className="relative flex items-center gap-1.5">
+              {/* Thread Context Occupancy + Active Cap Pill */}
+              <button
+                type="button"
+                onClick={() => setContextPopoverOpen((v) => !v)}
+                title="查看当前线程上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
+                className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-2 text-[11px] font-mono text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                <ContextRing pct={ctxPct} />
+                <span>
+                  {ctxPct < 10 ? ctxPct.toFixed(1) : Math.round(ctxPct)}% · {formatCtxWindow(effectiveLimitTokens)}
+                </span>
+              </button>
+
+              {contextPopoverOpen && (
+                <div className="absolute bottom-9 right-0 z-40 w-80 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 text-xs shadow-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[var(--text-primary)]">上下文上限与实时占用</span>
+                    <button
+                      type="button"
+                      onClick={() => setContextPopoverOpen(false)}
+                      className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Progress & 95% Auto-Compact Info */}
+                  <div className="mt-2.5">
+                    <div className="mb-1 flex items-center justify-between font-mono text-[11px]">
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {ctxPct.toFixed(1)}%
+                      </span>
+                      <span className="text-[var(--text-muted)]">
+                        {ctxUsage ? `${ctxUsage.totalTokens.toLocaleString()} tokens` : '0 tokens'} /{' '}
+                        {formatCtxWindow(effectiveLimitTokens)}
+                      </span>
+                    </div>
+                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          ctxPct >= 85 ? 'bg-rose-500' : ctxPct >= 60 ? 'bg-amber-500' : 'bg-emerald-500'
+                        }`}
+                        style={{ width: `${Math.min(100, ctxPct)}%` }}
+                      />
+                      {/* 95% Auto-compact marker */}
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-rose-500/80"
+                        style={{ left: `${Math.min(99, autoCompactThreshold)}%` }}
+                        title={`达到 ${autoCompactThreshold}% 自动压缩`}
+                      />
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                      <span>
+                        达 <strong className="text-[var(--text-primary)]">{autoCompactThreshold}%</strong>（约 {autoCompactTriggerK}K）自动压缩
+                      </span>
+                      <span>
+                        模型最大 {formatCtxWindow(modelMaxTokens)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Context Window Size Presets (256K / 512K / 1M) + Custom Input */}
+                  <div className="mt-3 space-y-2 border-t border-[var(--border-color)] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-[var(--text-secondary)]">设置上下文上限</span>
+                      <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                        当前 {formatCtxWindow(effectiveLimitTokens)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { label: '256K', tokens: 256_000 },
+                        { label: '512K', tokens: 512_000 },
+                        { label: '1M', tokens: 1_000_000 },
+                      ].map((preset) => {
+                        const exceeds = preset.tokens > modelMaxTokens;
+                        const active =
+                          Math.abs(effectiveLimitTokens - Math.min(preset.tokens, modelMaxTokens)) < 15_000 &&
+                          !exceeds;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            disabled={exceeds}
+                            onClick={() => void setThreadContextLimit(activeThread.id, preset.tokens)}
+                            title={
+                              exceeds
+                                ? `超出当前模型最大上下文 (${formatCtxWindow(modelMaxTokens)})`
+                                : `将上限设为 ${preset.label}`
+                            }
+                            className={`rounded-lg py-1 font-mono text-[11.5px] font-medium transition ${
+                              active
+                                ? 'bg-[var(--accent-bg)] text-[var(--accent-fg)]'
+                                : exceeds
+                                ? 'cursor-not-allowed border border-[var(--border-color)] bg-[var(--bg-subtle)]/40 text-[var(--text-muted)] opacity-45'
+                                : 'border border-[var(--border-color)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <input
+                          type="number"
+                          min={32}
+                          max={Math.floor(modelMaxTokens / 1000)}
+                          value={customCtxInputK}
+                          onChange={(e) => setCustomCtxInputK(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') applyCustomCtxLimit();
+                          }}
+                          placeholder={`自定义数值 (32~${Math.floor(modelMaxTokens / 1000)})`}
+                          className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1 pl-2.5 pr-7 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                        />
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10.5px] text-[var(--text-muted)]">
+                          K
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={applyCustomCtxLimit}
+                        className="rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)] hover:opacity-90"
+                      >
+                        应用
+                      </button>
+                    </div>
+                  </div>
+
+                  {ctxUsage && (
+                    <div className="mt-3 space-y-1 border-t border-[var(--border-color)] pt-2.5 text-[11px]">
+                      {[
+                        { label: '工具定义 (内置+MCP)', tokens: ctxUsage.breakdown.tools.tokens },
+                        { label: '上下文文件 (Steering/Rules)', tokens: ctxUsage.breakdown.contextFiles.tokens },
+                        { label: '你的提问 (Prompts)', tokens: ctxUsage.breakdown.yourPrompts.tokens },
+                        { label: 'Kiro 回复 (Responses)', tokens: ctxUsage.breakdown.kiroResponses.tokens },
+                        { label: '记忆与会话文件', tokens: ctxUsage.breakdown.memory.tokens + ctxUsage.breakdown.sessionFiles.tokens },
+                      ].map((row) => (
+                        <div key={row.label} className="flex items-center justify-between text-[var(--text-secondary)]">
+                          <span>{row.label}</span>
+                          <span className="font-mono text-[var(--text-primary)]">
+                            {row.tokens.toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+
+                      {ctxUsage.breakdown.contextFiles.items.length > 0 && (
+                        <div className="pt-1.5">
+                          <div className="mb-1 text-[10.5px] text-[var(--text-muted)]">已注入上下文文件</div>
+                          <div className="max-h-20 space-y-0.5 overflow-y-auto">
+                            {ctxUsage.breakdown.contextFiles.items.map((it, idx) => (
+                              <div key={idx} className="flex items-center justify-between font-mono text-[10.5px] text-[var(--text-secondary)]">
+                                <span className="truncate">{it.name}</span>
+                                <span className="ml-2 shrink-0 text-[var(--text-muted)]">{it.tokens}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-color)] pt-2.5">
+                    <span className="text-[10.5px] text-[var(--text-muted)]">
+                      本线程已耗 <span className="font-mono font-medium text-[var(--text-primary)]">{(activeThread.creditsUsed || 0).toFixed(3)}</span> 积分
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextPopoverOpen(false);
+                        void compactSession(activeThread.id);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+                    >
+                      <Minimize2 className="h-3 w-3" />
+                      <span>立即压缩</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {isRunning && (
                 <button
                   type="button"

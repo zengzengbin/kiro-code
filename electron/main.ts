@@ -19,7 +19,8 @@ import {
   stageFile,
   unstageFile,
 } from './git/gitService';
-import { discoverKiroResources, findKiroBinary, inspectKiroEnvironment } from './kiro/discovery';
+import { discoverKiroResources, findKiroBinary, inspectKiroEnvironment, listKiroModels } from './kiro/discovery';
+import { cleanArchivedAndOldCaches, inspectStorageDiskUsage } from './storage/maintenance';
 import { AppStore } from './storage/store';
 import { TerminalManager } from './terminal/ptyManager';
 
@@ -102,6 +103,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('kiro:inspectEnv', (_e, customPath?: string) =>
     inspectKiroEnvironment(customPath ?? store.getSettings().kiroBinaryPath)
   );
+  ipcMain.handle('kiro:listModels', async (_e, customPath?: string) => {
+    const res = await listKiroModels(customPath ?? store.getSettings().kiroBinaryPath);
+    acpManager.registerModelCatalog(res.models);
+    return res;
+  });
 
   ipcMain.handle('kiro:cancelLogin', () => {
     if (activeLoginProc) {
@@ -291,6 +297,7 @@ function registerIpcHandlers(): void {
         worktreeBranch,
         worktreePath,
         agentName: input.agentName || settings.defaultAgent,
+        modelId: settings.defaultModel || 'auto',
         permissionMode: input.permissionMode || settings.defaultPermissionMode,
         status: 'idle',
         createdAt: now,
@@ -303,6 +310,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('thread:update', (_e, threadId: string, patch: Partial<Thread>) =>
     store.updateThread(threadId, patch)
   );
+  ipcMain.handle('thread:archive', (_e, threadId: string) => {
+    acpManager.disposeThread(threadId);
+    return store.archiveThread(threadId);
+  });
+  ipcMain.handle('thread:restore', (_e, threadId: string) => store.restoreThread(threadId));
 
   ipcMain.handle('thread:delete', async (_e, threadId: string, removeWorktreeDir = false) => {
     const thread = store.getThread(threadId);
@@ -335,6 +347,8 @@ function registerIpcHandlers(): void {
     queue: acpManager.getQueue(threadId),
     acpCommands: acpManager.getAcpCommands(threadId),
     models: acpManager.getModels(threadId),
+    ...acpManager.getEffortState(threadId),
+    contextUsage: acpManager.getContextUsage(threadId),
     pendingPermissions: acpManager.getPendingPermissions(threadId),
   }));
   ipcMain.handle('acp:switchAgent', (_e, threadId: string, agentName: string) =>
@@ -343,9 +357,39 @@ function registerIpcHandlers(): void {
   ipcMain.handle('acp:switchModel', (_e, threadId: string, modelId: string) =>
     acpManager.switchModel(threadId, modelId)
   );
+  ipcMain.handle('acp:switchEffort', (_e, threadId: string, effortLevel: string) =>
+    acpManager.switchEffort(threadId, effortLevel)
+  );
+  ipcMain.handle('acp:setThreadContextLimit', (_e, threadId: string, limitTokens: number | null) =>
+    acpManager.setThreadContextLimit(threadId, limitTokens)
+  );
+  ipcMain.handle('acp:compactSession', (_e, threadId: string) =>
+    acpManager.compactSession(threadId)
+  );
   ipcMain.handle('acp:resolvePermission', (_e, requestId: string, optionId: string | null) => {
     acpManager.resolvePermission(requestId, optionId);
   });
+
+  // Usage & Storage Maintenance
+  ipcMain.handle('usage:getSummary', () => store.getUsageSummary());
+  ipcMain.handle('storage:inspectDisk', (_e, retentionDays?: number) =>
+    inspectStorageDiskUsage(store, retentionDays)
+  );
+  ipcMain.handle('storage:runAutoArchive', (_e, days?: number) =>
+    store.runAutoArchive(days ?? store.getSettings().autoArchiveDays)
+  );
+  ipcMain.handle(
+    'storage:clean',
+    (
+      _e,
+      options: {
+        purgeArchivedThreads?: boolean;
+        cleanOldKiroSessions?: boolean;
+        cleanOldKiroLogs?: boolean;
+        olderThanDays?: number;
+      }
+    ) => cleanArchivedAndOldCaches(store, options)
+  );
 
   // Git & FS
   ipcMain.handle('git:status', (_e, cwd: string) => getGitStatusSummary(cwd));
@@ -395,10 +439,17 @@ function registerIpcHandlers(): void {
 
 app.whenReady().then(() => {
   store = new AppStore();
+  // Auto-archive stale inactive threads on startup according to user retention setting (7/14/30 days)
+  store.runAutoArchive(store.getSettings().autoArchiveDays);
   acpManager = new AcpSessionManager(store, (ev) => sendToRenderer('acp:event', ev));
   terminalManager = new TerminalManager((ev) => sendToRenderer('term:event', ev));
   registerIpcHandlers();
   createWindow();
+
+  // Periodic background auto-archive check every 6 hours
+  setInterval(() => {
+    store?.runAutoArchive(store.getSettings().autoArchiveDays);
+  }, 6 * 60 * 60 * 1000).unref();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

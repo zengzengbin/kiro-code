@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
+  CleanupResult,
   GitStatusSummary,
   GitWorktreeInfo,
   KiroAgent,
@@ -15,10 +16,13 @@ import type {
   Project,
   QueuedPrompt,
   SlashCommand,
+  StorageDiskSummary,
   TerminalEvent,
   Thread,
+  ThreadContextUsage,
   ThreadMode,
   ThreadStreamEvent,
+  UsageSummary,
   WorkspaceFileEntry,
 } from '@shared/types';
 
@@ -29,6 +33,7 @@ export interface KiroDesktopApi {
 
   // Kiro CLI environment & resources
   inspectKiroEnv: (customPath?: string) => Promise<KiroEnvironment>;
+  listKiroModels: (customPath?: string) => Promise<{ models: KiroModelOption[]; defaultModel: string }>;
   launchKiroLogin: (method?: KiroLoginMethod) => Promise<{ started: boolean; message: string }>;
   cancelKiroLogin: () => Promise<void>;
   openExternalUrl: (url: string) => Promise<void>;
@@ -50,6 +55,8 @@ export interface KiroDesktopApi {
     permissionMode?: PermissionMode;
   }) => Promise<Thread>;
   updateThread: (threadId: string, patch: Partial<Thread>) => Promise<Thread | undefined>;
+  archiveThread: (threadId: string) => Promise<Thread | undefined>;
+  restoreThread: (threadId: string) => Promise<Thread | undefined>;
   deleteThread: (threadId: string, removeWorktreeDir?: boolean) => Promise<void>;
 
   // ACP Conversation
@@ -61,11 +68,28 @@ export interface KiroDesktopApi {
     queue: QueuedPrompt[];
     acpCommands: SlashCommand[];
     models: KiroModelOption[];
+    effortOptions: string[];
+    currentEffort?: string;
+    contextUsage: ThreadContextUsage | null;
     pendingPermissions: PermissionRequest[];
   }>;
   switchAgent: (threadId: string, agentName: string) => Promise<void>;
   switchModel: (threadId: string, modelId: string) => Promise<void>;
+  switchEffort: (threadId: string, effortLevel: string) => Promise<void>;
+  setThreadContextLimit: (threadId: string, limitTokens: number | null) => Promise<Thread | undefined>;
+  compactSession: (threadId: string) => Promise<boolean>;
   resolvePermission: (requestId: string, optionId: string | null) => Promise<void>;
+
+  // Usage & Storage Maintenance
+  getUsageSummary: () => Promise<UsageSummary>;
+  inspectStorageDisk: (retentionDays?: number) => Promise<StorageDiskSummary>;
+  runAutoArchiveNow: (days?: number) => Promise<Thread[]>;
+  cleanStorage: (options: {
+    purgeArchivedThreads?: boolean;
+    cleanOldKiroSessions?: boolean;
+    cleanOldKiroLogs?: boolean;
+    olderThanDays?: number;
+  }) => Promise<CleanupResult>;
 
   // Git & Files
   getGitStatus: (cwd: string) => Promise<GitStatusSummary>;
@@ -101,6 +125,7 @@ const api: KiroDesktopApi = {
   updateSettings: (patch) => ipcRenderer.invoke('app:updateSettings', patch),
 
   inspectKiroEnv: (customPath) => ipcRenderer.invoke('kiro:inspectEnv', customPath),
+  listKiroModels: (customPath) => ipcRenderer.invoke('kiro:listModels', customPath),
   launchKiroLogin: (method) => ipcRenderer.invoke('kiro:launchLogin', method),
   cancelKiroLogin: () => ipcRenderer.invoke('kiro:cancelLogin'),
   openExternalUrl: (url) => ipcRenderer.invoke('os:openExternal', url),
@@ -111,6 +136,8 @@ const api: KiroDesktopApi = {
   deleteProject: (projectId) => ipcRenderer.invoke('project:delete', projectId),
   createThread: (input) => ipcRenderer.invoke('thread:create', input),
   updateThread: (threadId, patch) => ipcRenderer.invoke('thread:update', threadId, patch),
+  archiveThread: (threadId) => ipcRenderer.invoke('thread:archive', threadId),
+  restoreThread: (threadId) => ipcRenderer.invoke('thread:restore', threadId),
   deleteThread: (threadId, removeWorktreeDir) => ipcRenderer.invoke('thread:delete', threadId, removeWorktreeDir),
 
   sendPrompt: (threadId, text) => ipcRenderer.invoke('acp:sendPrompt', threadId, text),
@@ -120,7 +147,16 @@ const api: KiroDesktopApi = {
   getThreadRuntimeInfo: (threadId) => ipcRenderer.invoke('acp:getThreadRuntimeInfo', threadId),
   switchAgent: (threadId, agentName) => ipcRenderer.invoke('acp:switchAgent', threadId, agentName),
   switchModel: (threadId, modelId) => ipcRenderer.invoke('acp:switchModel', threadId, modelId),
+  switchEffort: (threadId, effortLevel) => ipcRenderer.invoke('acp:switchEffort', threadId, effortLevel),
+  setThreadContextLimit: (threadId, limitTokens) =>
+    ipcRenderer.invoke('acp:setThreadContextLimit', threadId, limitTokens),
+  compactSession: (threadId) => ipcRenderer.invoke('acp:compactSession', threadId),
   resolvePermission: (requestId, optionId) => ipcRenderer.invoke('acp:resolvePermission', requestId, optionId),
+
+  getUsageSummary: () => ipcRenderer.invoke('usage:getSummary'),
+  inspectStorageDisk: (retentionDays) => ipcRenderer.invoke('storage:inspectDisk', retentionDays),
+  runAutoArchiveNow: (days) => ipcRenderer.invoke('storage:runAutoArchive', days),
+  cleanStorage: (options) => ipcRenderer.invoke('storage:clean', options),
 
   getGitStatus: (cwd) => ipcRenderer.invoke('git:status', cwd),
   getFileDiff: (cwd, filePath, status) => ipcRenderer.invoke('git:diff', cwd, filePath, status),

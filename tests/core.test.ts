@@ -1,9 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { discoverKiroResources } from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
+
+vi.mock('electron', () => ({
+  app: { getPath: () => os.tmpdir() },
+}));
+
+import { AppStore } from '../electron/storage/store';
 
 describe('parseUnifiedDiff', () => {
   it('parses hunks, additions, deletions, and line numbers accurately', () => {
@@ -68,6 +74,85 @@ describe('discoverKiroResources', () => {
       expect(res.slashCommands.some((c) => c.name === 'code-review' && c.source === 'skill')).toBe(true);
       expect(res.slashCommands.some((c) => c.name === 'ts-rules' && c.source === 'steering')).toBe(true);
       expect(res.slashCommands.some((c) => c.name === 'clear' && c.source === 'builtin')).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AppStore credit ledger and auto-archive/purge maintenance', () => {
+  it('tracks credit usage, computes remaining quota, auto-archives stale threads, and purges safely', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-store-test-'));
+    const businessDir = path.join(tmp, 'business-project');
+    fs.mkdirSync(businessDir, { recursive: true });
+    const businessFile = path.join(businessDir, 'report.txt');
+    fs.writeFileSync(businessFile, 'important business output', 'utf8');
+
+    try {
+      const store = new AppStore(path.join(tmp, 'app-data'));
+      store.updateSettings({
+        quotaPlan: {
+          planName: 'Test Plan',
+          monthlyCreditLimit: 100,
+          billingCycleStartDay: 1,
+          manualBaselineUsed: 10,
+        },
+      });
+
+      const oldTs = Date.now() - 10 * 24 * 60 * 60 * 1000;
+      const now = Date.now();
+
+      store.upsertThread({
+        id: 't-old',
+        projectId: 'p1',
+        title: 'Old Thread',
+        cwd: businessDir,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: oldTs,
+        updatedAt: oldTs,
+      });
+      store.upsertTimelineItem('t-old', { id: 'm1', kind: 'user', text: 'old message', createdAt: oldTs });
+
+      store.upsertThread({
+        id: 't-active',
+        projectId: 'p1',
+        title: 'Fresh Thread',
+        cwd: businessDir,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      store.recordCreditUsage({
+        id: 'u1',
+        threadId: 't-active',
+        threadTitle: 'Fresh Thread',
+        modelId: 'claude-sonnet-5.5',
+        credits: 2.5,
+        timestamp: now,
+      });
+
+      const summary = store.getUsageSummary();
+      expect(summary.todayCredits).toBeCloseTo(2.5, 4);
+      expect(summary.cycleCredits).toBeCloseTo(12.5, 4);
+      expect(summary.remainingCredits).toBeCloseTo(87.5, 4);
+      expect(summary.byModel[0]?.modelId).toBe('claude-sonnet-5.5');
+
+      const archived = store.runAutoArchive(7);
+      expect(archived.map((t) => t.id)).toEqual(['t-old']);
+      expect(store.getThread('t-active')?.archivedAt).toBeUndefined();
+
+      const purged = store.purgeArchivedThreads();
+      expect(purged.removedCount).toBe(1);
+      expect(purged.freedBytes).toBeGreaterThan(0);
+      expect(store.getThread('t-old')).toBeUndefined();
+      expect(store.getThread('t-active')).toBeDefined();
+      // Business file in project folder MUST remain untouched
+      expect(fs.readFileSync(businessFile, 'utf8')).toBe('important business output');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

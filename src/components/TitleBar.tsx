@@ -1,11 +1,14 @@
 import React from 'react';
 import {
+  Archive,
+  Coins,
   FileDiff,
   FolderTree,
   GitBranch,
   Minus,
   Moon,
   PanelLeft,
+  PanelRight,
   Settings,
   Square,
   Sun,
@@ -22,6 +25,8 @@ export const TitleBar: React.FC = () => {
     activeThreadId,
     gitStatus,
     kiroEnv,
+    usageSummary,
+    storageSummary,
     settings,
     sidebarOpen,
     rightPanelOpen,
@@ -31,6 +36,8 @@ export const TitleBar: React.FC = () => {
     setRightPanelOpen,
     setTerminalOpen,
     setSettingsOpen,
+    setUsageModalOpen,
+    setStorageModalOpen,
     updateSettings,
   } = useAppStore();
 
@@ -101,6 +108,35 @@ export const TitleBar: React.FC = () => {
 
       {/* Right: Status, Panel Toggles, Window Controls */}
       <div className="titlebar-no-drag flex items-center gap-1">
+        {/* Credits & Quota Pill */}
+        <button
+          type="button"
+          onClick={() => setUsageModalOpen(true)}
+          className="flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          title="查看额度、积分消耗与剩余情况"
+        >
+          <Coins className="h-3 w-3 text-amber-500" />
+          <span className="font-mono">
+            余 {usageSummary ? usageSummary.remainingCredits.toFixed(1) : settings.quotaPlan.monthlyCreditLimit}
+          </span>
+        </button>
+
+        {/* Archive & Disk Cleanup Pill */}
+        <button
+          type="button"
+          onClick={() => setStorageModalOpen(true)}
+          className="flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          title="自动归档（7/14天）与清理归档对话磁盘占用"
+        >
+          <Archive className="h-3 w-3 text-[var(--text-muted)]" />
+          <span>归档清理</span>
+          {(storageSummary?.archivedThreadCount || 0) > 0 && (
+            <span className="rounded-full bg-[var(--bg-active)] px-1.5 font-mono text-[10px] text-[var(--text-primary)]">
+              {storageSummary?.archivedThreadCount}
+            </span>
+          )}
+        </button>
+
         {/* Kiro CLI Status Pill */}
         <button
           type="button"
@@ -175,6 +211,20 @@ export const TitleBar: React.FC = () => {
         >
           <TerminalIcon className="h-3.5 w-3.5" />
           <span>终端</span>
+        </button>
+
+        {/* Right Panel Collapse / Expand Button */}
+        <button
+          type="button"
+          onClick={() => setRightPanelOpen(!rightPanelOpen)}
+          className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
+            rightPanelOpen
+              ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}
+          title={rightPanelOpen ? '收起右侧边栏 (Ctrl+Shift+B)' : '展开右侧边栏 (Ctrl+Shift+B)'}
+        >
+          <PanelRight className="h-3.5 w-3.5" />
         </button>
 
         <div className="mx-1 h-4 w-px bg-[var(--border-color)]" />

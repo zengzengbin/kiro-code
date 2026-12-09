@@ -1,15 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { AppSettings, PersistedState, Project, Thread, TimelineItem } from '@shared/types';
+import type { AppSettings, CreditUsageRecord, PersistedState, Project, Thread, TimelineItem, UsageSummary } from '@shared/types';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   kiroBinaryPath: '',
   defaultAgent: 'kiro_default',
+  defaultModel: 'auto',
+  defaultContextLimitTokens: undefined,
+  autoCompactThresholdPercent: 95,
   defaultPermissionMode: 'ask',
   fontSize: 14,
   autoRefreshDiff: true,
+  autoArchiveDays: 14,
+  autoCleanLogsDays: 14,
+  quotaPlan: {
+    planName: 'Free 免费版',
+    monthlyCreditLimit: 50,
+    billingCycleStartDay: 1,
+    manualBaselineUsed: 0,
+  },
 };
 
 function createEmptyState(): PersistedState {
@@ -17,7 +28,8 @@ function createEmptyState(): PersistedState {
     projects: [],
     threads: [],
     timelines: {},
-    settings: { ...DEFAULT_SETTINGS },
+    usageRecords: [],
+    settings: { ...DEFAULT_SETTINGS, quotaPlan: { ...DEFAULT_SETTINGS.quotaPlan } },
   };
 }
 
@@ -49,7 +61,15 @@ export class AppStore {
         projects: parsed.projects || [],
         threads,
         timelines: parsed.timelines || {},
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+        usageRecords: parsed.usageRecords || [],
+        settings: {
+          ...DEFAULT_SETTINGS,
+          ...(parsed.settings || {}),
+          quotaPlan: {
+            ...DEFAULT_SETTINGS.quotaPlan,
+            ...(parsed.settings?.quotaPlan || {}),
+          },
+        },
       };
     } catch {
       return createEmptyState();
@@ -75,6 +95,10 @@ export class AppStore {
     fs.renameSync(tmp, this.filePath);
   }
 
+  getFilePath(): string {
+    return this.filePath;
+  }
+
   getState(): PersistedState {
     return this.state;
   }
@@ -84,7 +108,13 @@ export class AppStore {
   }
 
   updateSettings(patch: Partial<AppSettings>): AppSettings {
-    this.state.settings = { ...this.state.settings, ...patch };
+    this.state.settings = {
+      ...this.state.settings,
+      ...patch,
+      quotaPlan: patch.quotaPlan
+        ? { ...this.state.settings.quotaPlan, ...patch.quotaPlan }
+        : this.state.settings.quotaPlan,
+    };
     this.scheduleSave();
     return this.state.settings;
   }
@@ -176,5 +206,125 @@ export class AppStore {
   clearTimeline(threadId: string): void {
     this.state.timelines[threadId] = [];
     this.scheduleSave();
+  }
+
+  recordCreditUsage(record: CreditUsageRecord): void {
+    this.state.usageRecords.unshift(record);
+    if (this.state.usageRecords.length > 2000) {
+      this.state.usageRecords = this.state.usageRecords.slice(0, 2000);
+    }
+    const thread = this.getThread(record.threadId);
+    if (thread) {
+      thread.creditsUsed = Number(((thread.creditsUsed || 0) + record.credits).toFixed(4));
+      thread.updatedAt = Date.now();
+    }
+    this.scheduleSave();
+  }
+
+  getUsageSummary(): UsageSummary {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const plan = this.state.settings.quotaPlan;
+    const cycleDay = Math.max(1, Math.min(28, plan.billingCycleStartDay || 1));
+    let cycleStart = new Date(now.getFullYear(), now.getMonth(), cycleDay).getTime();
+    if (cycleStart > now.getTime()) {
+      cycleStart = new Date(now.getFullYear(), now.getMonth() - 1, cycleDay).getTime();
+    }
+
+    let todayCredits = 0;
+    let cycleTracked = 0;
+    let totalCredits = 0;
+    const byModelMap = new Map<string, { credits: number; turns: number }>();
+
+    for (const rec of this.state.usageRecords) {
+      totalCredits += rec.credits;
+      if (rec.timestamp >= todayStart) todayCredits += rec.credits;
+      if (rec.timestamp >= cycleStart) {
+        cycleTracked += rec.credits;
+        const prev = byModelMap.get(rec.modelId) || { credits: 0, turns: 0 };
+        byModelMap.set(rec.modelId, {
+          credits: prev.credits + rec.credits,
+          turns: prev.turns + 1,
+        });
+      }
+    }
+
+    const cycleCredits = cycleTracked + (plan.manualBaselineUsed || 0);
+    const monthlyLimit = Math.max(0, plan.monthlyCreditLimit || 0);
+    const remainingCredits = Math.max(0, monthlyLimit - cycleCredits);
+
+    const byModel = Array.from(byModelMap.entries())
+      .map(([modelId, info]) => ({
+        modelId,
+        credits: Number(info.credits.toFixed(4)),
+        turns: info.turns,
+      }))
+      .sort((a, b) => b.credits - a.credits);
+
+    return {
+      todayCredits: Number(todayCredits.toFixed(4)),
+      cycleCredits: Number(cycleCredits.toFixed(4)),
+      totalCredits: Number(totalCredits.toFixed(4)),
+      remainingCredits: Number(remainingCredits.toFixed(4)),
+      monthlyLimit,
+      byModel,
+      recentRecords: this.state.usageRecords.slice(0, 50),
+    };
+  }
+
+  archiveThread(threadId: string): Thread | undefined {
+    return this.updateThread(threadId, { archivedAt: Date.now(), status: 'idle' });
+  }
+
+  restoreThread(threadId: string): Thread | undefined {
+    const existing = this.getThread(threadId);
+    if (!existing) return undefined;
+    const { archivedAt: _removed, ...rest } = existing;
+    return this.upsertThread({ ...rest, updatedAt: Date.now() });
+  }
+
+  runAutoArchive(days: number): Thread[] {
+    if (!days || days <= 0) return [];
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const archived: Thread[] = [];
+    for (const t of this.state.threads) {
+      if (t.archivedAt) continue;
+      if (t.status === 'running' || t.status === 'waiting-approval') continue;
+      if (t.updatedAt < cutoff) {
+        t.archivedAt = Date.now();
+        archived.push(t);
+      }
+    }
+    if (archived.length > 0) {
+      this.scheduleSave();
+    }
+    return archived;
+  }
+
+  purgeArchivedThreads(threadIds?: string[]): { removedCount: number; freedBytes: number; sessionIds: string[] } {
+    const idFilter = threadIds ? new Set(threadIds) : null;
+    const targets = this.state.threads.filter(
+      (t) => Boolean(t.archivedAt) && (!idFilter || idFilter.has(t.id))
+    );
+    if (targets.length === 0) return { removedCount: 0, freedBytes: 0, sessionIds: [] };
+
+    let freedBytes = 0;
+    const sessionIds: string[] = [];
+    const removedSet = new Set<string>();
+
+    for (const t of targets) {
+      removedSet.add(t.id);
+      if (t.acpSessionId) sessionIds.push(t.acpSessionId);
+      const timeline = this.state.timelines[t.id];
+      if (timeline) {
+        freedBytes += Buffer.byteLength(JSON.stringify(timeline), 'utf8');
+        delete this.state.timelines[t.id];
+      }
+      freedBytes += Buffer.byteLength(JSON.stringify(t), 'utf8');
+    }
+
+    this.state.threads = this.state.threads.filter((t) => !removedSet.has(t.id));
+    this.flush();
+    return { removedCount: targets.length, freedBytes, sessionIds };
   }
 }

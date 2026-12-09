@@ -1,14 +1,16 @@
 import React, { useEffect } from 'react';
-import { FileDiff, FolderTree } from 'lucide-react';
+import { FileDiff, FolderTree, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Composer } from '@/components/Composer';
 import { DiffPanel } from '@/components/DiffPanel';
 import { FilesPanel } from '@/components/FilesPanel';
 import { LoginModal } from '@/components/LoginModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { Sidebar } from '@/components/Sidebar';
+import { StorageModal } from '@/components/StorageModal';
 import { TerminalPanel } from '@/components/TerminalPanel';
 import { ThreadView } from '@/components/ThreadView';
 import { TitleBar } from '@/components/TitleBar';
+import { UsageModal } from '@/components/UsageModal';
 import { useAppStore } from '@/store/useAppStore';
 
 export const App: React.FC = () => {
@@ -21,11 +23,14 @@ export const App: React.FC = () => {
     terminalOpen,
     settingsOpen,
     loginModalOpen,
+    usageModalOpen,
+    storageModalOpen,
     toast,
     gitStatus,
     bootstrap,
     handleStreamEvent,
     setSidebarOpen,
+    setRightPanelOpen,
     setRightPanelTab,
     setTerminalOpen,
   } = useAppStore();
@@ -56,7 +61,10 @@ export const App: React.FC = () => {
   // Global Codex-style keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setRightPanelOpen(!useAppStore.getState().rightPanelOpen);
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setSidebarOpen(!useAppStore.getState().sidebarOpen);
       } else if ((e.ctrlKey || e.metaKey) && e.key === '`') {
@@ -66,7 +74,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setSidebarOpen, setTerminalOpen]);
+  }, [setSidebarOpen, setRightPanelOpen, setTerminalOpen]);
 
   if (!initialized) {
     return (
@@ -91,38 +99,48 @@ export const App: React.FC = () => {
           {terminalOpen && <TerminalPanel />}
         </main>
 
-        {/* Right Inspection Pane: Diff Review & Files */}
-        {rightPanelOpen && (
+        {/* Right Inspection Pane: Diff Review & Files (Collapsible) */}
+        {rightPanelOpen ? (
           <aside className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border-color)] bg-[var(--bg-sidebar)]">
-            <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[var(--border-color)] px-2 text-xs">
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-color)] px-2 text-xs">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRightPanelTab('diff')}
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                    rightPanelTab === 'diff'
+                      ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <FileDiff className="h-3.5 w-3.5" />
+                  <span>代码审查</span>
+                  {gitStatus && gitStatus.files.length > 0 && (
+                    <span className="rounded-full bg-[var(--bg-surface)] px-1.5 text-[10px] font-mono">
+                      {gitStatus.files.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelTab('files')}
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                    rightPanelTab === 'files'
+                      ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <FolderTree className="h-3.5 w-3.5" />
+                  <span>文件</span>
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setRightPanelTab('diff')}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-                  rightPanelTab === 'diff'
-                    ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
+                onClick={() => setRightPanelOpen(false)}
+                title="收起右侧面板 (Ctrl+Shift+B)"
+                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
-                <FileDiff className="h-3.5 w-3.5" />
-                <span>代码审查</span>
-                {gitStatus && gitStatus.files.length > 0 && (
-                  <span className="rounded-full bg-[var(--bg-surface)] px-1.5 text-[10px] font-mono">
-                    {gitStatus.files.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightPanelTab('files')}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
-                  rightPanelTab === 'files'
-                    ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <FolderTree className="h-3.5 w-3.5" />
-                <span>文件</span>
+                <PanelRightClose className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -130,11 +148,24 @@ export const App: React.FC = () => {
               {rightPanelTab === 'diff' ? <DiffPanel /> : <FilesPanel />}
             </div>
           </aside>
+        ) : (
+          <div className="flex h-full w-7 shrink-0 flex-col items-center border-l border-[var(--border-color)] bg-[var(--bg-sidebar)] pt-2">
+            <button
+              type="button"
+              onClick={() => setRightPanelOpen(true)}
+              title="展开右侧代码审查与文件面板 (Ctrl+Shift+B)"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            </button>
+          </div>
         )}
       </div>
 
       {settingsOpen && <SettingsModal />}
       {loginModalOpen && <LoginModal />}
+      {usageModalOpen && <UsageModal />}
+      {storageModalOpen && <StorageModal />}
 
       {toast && (
         <div

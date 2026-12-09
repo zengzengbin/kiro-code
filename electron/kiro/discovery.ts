@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { KiroAgent, KiroEnvironment, KiroSkill, SlashCommand } from '@shared/types';
+import type { KiroAgent, KiroEnvironment, KiroModelOption, KiroSkill, SlashCommand } from '@shared/types';
 
 const execFileAsync = promisify(execFile);
 
@@ -130,6 +130,57 @@ export async function inspectKiroEnvironment(customPath?: string): Promise<KiroE
   };
 }
 
+export async function listKiroModels(customPath?: string): Promise<{
+  models: KiroModelOption[];
+  defaultModel: string;
+}> {
+  const binaryPath = findKiroBinary(customPath);
+  if (!binaryPath) {
+    return { models: [], defaultModel: 'auto' };
+  }
+  const res = await runBinary(binaryPath, ['chat', '--list-models', '--format', 'json'], 12000);
+  if (!res.ok || !res.stdout) {
+    return { models: [], defaultModel: 'auto' };
+  }
+  try {
+    const jsonStart = res.stdout.indexOf('{');
+    const parsed = JSON.parse(jsonStart >= 0 ? res.stdout.slice(jsonStart) : res.stdout) as {
+      models?: Array<{
+        model_id?: string;
+        model_name?: string;
+        description?: string;
+        context_window_tokens?: number;
+        rate_multiplier?: number;
+        rate_unit?: string;
+      }>;
+      default_model?: string;
+    };
+    const models: KiroModelOption[] = (parsed.models || [])
+      .map((m) => {
+        const id = m.model_id || m.model_name || '';
+        const supportsEffort = /claude-(opus|sonnet)-(5|4\.[678])|gpt-5\.6|grok-4\.7|deepseek-3\.2/i.test(id);
+        return {
+          id,
+          name: m.model_name || m.model_id || '',
+          description: m.description,
+          contextWindowTokens: m.context_window_tokens,
+          rateMultiplier: m.rate_multiplier,
+          rateUnit: m.rate_unit,
+          ...(supportsEffort
+            ? { effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffortLevel: 'high' }
+            : {}),
+        };
+      })
+      .filter((m) => Boolean(m.id));
+    return {
+      models,
+      defaultModel: parsed.default_model || 'auto',
+    };
+  } catch {
+    return { models: [], defaultModel: 'auto' };
+  }
+}
+
 function parseFrontmatter(content: string): { name?: string; description?: string; model?: string } {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return {};
@@ -243,7 +294,9 @@ export function discoverKiroResources(projectCwd?: string): {
   slashCommands: SlashCommand[];
 } {
   const userKiro = path.join(os.homedir(), '.kiro');
+  const userAgentsSkills = path.join(os.homedir(), '.agents', 'skills');
   const skills: KiroSkill[] = [
+    ...readSkillsFromDir(userAgentsSkills, 'user'),
     ...readSkillsFromDir(path.join(userKiro, 'skills'), 'user'),
   ];
   const steering: SlashCommand[] = [

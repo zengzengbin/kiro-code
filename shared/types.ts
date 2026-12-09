@@ -23,12 +23,99 @@ export interface Thread {
   worktreePath?: string;
   agentName?: string;
   modelId?: string;
+  effortLevel?: string;
+  /** User-chosen context window cap in tokens (clamped <= model max) */
+  contextLimitTokens?: number;
   permissionMode: PermissionMode;
   status: ThreadStatus;
   createdAt: number;
   updatedAt: number;
+  archivedAt?: number;
   acpSessionId?: string;
+  creditsUsed?: number;
   lastError?: string;
+}
+
+export interface ContextBreakdownCategory {
+  tokens: number;
+  percent: number;
+}
+
+export interface ContextFileItem {
+  name: string;
+  uri?: string;
+  tokens: number;
+  percent: number;
+  progressivelyLoaded?: boolean;
+}
+
+export interface ThreadContextUsage {
+  usagePercentage: number;
+  summarizationThreshold: number;
+  totalTokens: number;
+  modelMaxTokens: number;
+  effectiveLimitTokens: number;
+  effectivePercentage: number;
+  autoCompactThreshold: number;
+  breakdown: {
+    contextFiles: ContextBreakdownCategory & { items: ContextFileItem[] };
+    tools: ContextBreakdownCategory & { builtinTokens: number; mcpTokens: number };
+    memory: ContextBreakdownCategory;
+    kiroResponses: ContextBreakdownCategory;
+    yourPrompts: ContextBreakdownCategory;
+    sessionFiles: ContextBreakdownCategory;
+  };
+  updatedAt: number;
+}
+
+export interface CreditUsageRecord {
+  id: string;
+  threadId: string;
+  threadTitle: string;
+  modelId: string;
+  credits: number;
+  elapsedMs?: number;
+  timestamp: number;
+}
+
+export interface QuotaPlanSettings {
+  planName: string;
+  monthlyCreditLimit: number;
+  billingCycleStartDay: number;
+  /** Manual offset in case user already spent credits outside Kiro Code GUI this cycle */
+  manualBaselineUsed: number;
+  calibratedAt?: number;
+}
+
+export interface UsageSummary {
+  todayCredits: number;
+  cycleCredits: number;
+  totalCredits: number;
+  remainingCredits: number;
+  monthlyLimit: number;
+  byModel: Array<{ modelId: string; credits: number; turns: number }>;
+  recentRecords: CreditUsageRecord[];
+}
+
+export interface StorageDiskSummary {
+  archivedThreadCount: number;
+  activeThreadCount: number;
+  archivedTimelineBytes: number;
+  stateFileBytes: number;
+  kiroSessionsBytes: number;
+  kiroLogsBytes: number;
+  oldKiroSessionsCount: number;
+  oldKiroSessionsBytes: number;
+  oldKiroLogsCount: number;
+  oldKiroLogsBytes: number;
+  totalCleanableBytes: number;
+}
+
+export interface CleanupResult {
+  removedArchivedThreads: number;
+  removedKiroSessionFiles: number;
+  removedKiroLogFiles: number;
+  freedBytes: number;
 }
 
 export interface ToolLocation {
@@ -146,6 +233,11 @@ export interface KiroModelOption {
   id: string;
   name: string;
   description?: string;
+  contextWindowTokens?: number;
+  rateMultiplier?: number;
+  rateUnit?: string;
+  effortLevels?: string[];
+  defaultEffortLevel?: string;
 }
 
 export interface KiroEnvironment {
@@ -196,15 +288,22 @@ export interface AppSettings {
   theme: ThemeMode;
   kiroBinaryPath: string;
   defaultAgent: string;
+  defaultModel: string;
+  defaultContextLimitTokens?: number;
+  autoCompactThresholdPercent: number;
   defaultPermissionMode: PermissionMode;
   fontSize: number;
   autoRefreshDiff: boolean;
+  autoArchiveDays: 0 | 7 | 14 | 30;
+  autoCleanLogsDays: 0 | 7 | 14 | 30;
+  quotaPlan: QuotaPlanSettings;
 }
 
 export interface PersistedState {
   projects: Project[];
   threads: Thread[];
   timelines: Record<string, TimelineItem[]>;
+  usageRecords: CreditUsageRecord[];
   settings: AppSettings;
 }
 
@@ -219,6 +318,9 @@ export interface ThreadStreamEvent {
     | 'permission_resolved'
     | 'available_commands'
     | 'models_updated'
+    | 'effort_updated'
+    | 'context_usage'
+    | 'credit_usage'
     | 'turn_complete'
     | 'error'
     | 'queue_updated';

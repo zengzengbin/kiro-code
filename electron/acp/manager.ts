@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  ContextFileItem,
   KiroModelOption,
   PermissionOption,
   PermissionRequest,
@@ -7,6 +8,7 @@ import type {
   QueuedPrompt,
   SlashCommand,
   Thread,
+  ThreadContextUsage,
   ThreadStatus,
   ThreadStreamEvent,
   TimelineItem,
@@ -29,6 +31,11 @@ interface ThreadRuntime {
   queue: QueuedPrompt[];
   acpCommands: SlashCommand[];
   models: KiroModelOption[];
+  effortOptions: string[];
+  currentEffort?: string;
+  contextUsage: ThreadContextUsage | null;
+  autoCompacting: boolean;
+  lastAutoCompactAt: number;
 }
 
 function safeStringify(val: unknown): string | undefined {
@@ -77,10 +84,39 @@ export class AcpSessionManager {
   private readonly emit: (event: ThreadStreamEvent) => void;
   private readonly runtimes = new Map<string, ThreadRuntime>();
   private readonly pendingPermissions = new Map<string, PendingPermission>();
+  private readonly modelMaxWindowMap = new Map<string, number>();
 
   constructor(store: AppStore, emit: (event: ThreadStreamEvent) => void) {
     this.store = store;
     this.emit = emit;
+  }
+
+  registerModelCatalog(models: KiroModelOption[]): void {
+    for (const m of models) {
+      if (m.id && m.contextWindowTokens && m.contextWindowTokens > 0) {
+        this.modelMaxWindowMap.set(m.id, m.contextWindowTokens);
+      }
+    }
+  }
+
+  private resolveModelMaxTokens(threadId: string): number {
+    const thread = this.store.getThread(threadId);
+    const modelId = thread?.modelId || this.store.getSettings().defaultModel || 'auto';
+    const rt = this.runtimes.get(threadId);
+    const rtModel = rt?.models.find((m) => m.id === modelId);
+    if (rtModel?.contextWindowTokens && rtModel.contextWindowTokens > 0) {
+      return rtModel.contextWindowTokens;
+    }
+    return this.modelMaxWindowMap.get(modelId) || 1_000_000;
+  }
+
+  private resolveEffectiveLimit(threadId: string, modelMax: number): number {
+    const thread = this.store.getThread(threadId);
+    const custom = thread?.contextLimitTokens ?? this.store.getSettings().defaultContextLimitTokens;
+    if (custom && custom > 0) {
+      return Math.max(32_000, Math.min(custom, modelMax));
+    }
+    return modelMax;
   }
 
   getQueue(threadId: string): QueuedPrompt[] {
@@ -93,6 +129,18 @@ export class AcpSessionManager {
 
   getModels(threadId: string): KiroModelOption[] {
     return this.runtimes.get(threadId)?.models || [];
+  }
+
+  getContextUsage(threadId: string): ThreadContextUsage | null {
+    return this.runtimes.get(threadId)?.contextUsage || null;
+  }
+
+  getEffortState(threadId: string): { effortOptions: string[]; currentEffort?: string } {
+    const rt = this.runtimes.get(threadId);
+    return {
+      effortOptions: rt?.effortOptions || [],
+      currentEffort: rt?.currentEffort,
+    };
   }
 
   getPendingPermissions(threadId?: string): PermissionRequest[] {
@@ -167,6 +215,11 @@ export class AcpSessionManager {
       queue: existing?.queue || [],
       acpCommands: existing?.acpCommands || [],
       models: existing?.models || [],
+      effortOptions: existing?.effortOptions || [],
+      currentEffort: existing?.currentEffort,
+      contextUsage: existing?.contextUsage || null,
+      autoCompacting: false,
+      lastAutoCompactAt: 0,
     };
 
     this.runtimes.set(thread.id, runtime);
@@ -176,8 +229,11 @@ export class AcpSessionManager {
       this.store.updateThread(thread.id, { acpSessionId: runtime.client.sessionId });
     }
 
-    // Parse advertised models if session/new returned them
+    // Parse advertised models or configOptions if session/new returned them
     const sessionRes = runtime.client.sessionNewResult;
+    if (Array.isArray(sessionRes?.configOptions)) {
+      this.applyConfigOptions(thread.id, runtime, sessionRes.configOptions as Array<Record<string, unknown>>);
+    }
     const modelsObj = sessionRes?.models as
       | { availableModels?: Array<{ modelId?: string; id?: string; name?: string; description?: string }>; currentModelId?: string }
       | undefined;
@@ -196,8 +252,15 @@ export class AcpSessionManager {
       });
     }
 
-    if (thread.modelId) {
-      await runtime.client.setModel(thread.modelId);
+    const desiredModel = thread.modelId || this.store.getSettings().defaultModel;
+    if (desiredModel && desiredModel !== 'auto') {
+      const res = await runtime.client.setModel(desiredModel);
+      if (res && Array.isArray(res.configOptions)) {
+        this.applyConfigOptions(thread.id, runtime, res.configOptions as Array<Record<string, unknown>>);
+      }
+    }
+    if (thread.effortLevel) {
+      await runtime.client.setEffortLevel(thread.effortLevel);
     }
 
     return runtime;
@@ -279,7 +342,142 @@ export class AcpSessionManager {
     this.store.updateThread(threadId, { modelId });
     const rt = this.runtimes.get(threadId);
     if (rt?.client.isAlive) {
-      await rt.client.setModel(modelId);
+      const res = await rt.client.setModel(modelId);
+      if (res && Array.isArray(res.configOptions)) {
+        this.applyConfigOptions(threadId, rt, res.configOptions as Array<Record<string, unknown>>);
+      }
+    }
+  }
+
+  async switchEffort(threadId: string, effortLevel: string): Promise<void> {
+    this.store.updateThread(threadId, { effortLevel });
+    const rt = this.runtimes.get(threadId);
+    if (rt) {
+      rt.currentEffort = effortLevel;
+      if (rt.client.isAlive) {
+        const res = await rt.client.setEffortLevel(effortLevel);
+        if (res && Array.isArray(res.configOptions)) {
+          this.applyConfigOptions(threadId, rt, res.configOptions as Array<Record<string, unknown>>);
+        }
+      }
+    }
+  }
+
+  async compactSession(threadId: string): Promise<boolean> {
+    const rt = this.runtimes.get(threadId);
+    if (!rt?.client.isAlive) return false;
+    return rt.client.compactSession();
+  }
+
+  setThreadContextLimit(threadId: string, limitTokens: number | null): Thread | undefined {
+    const modelMax = this.resolveModelMaxTokens(threadId);
+    const normalized =
+      limitTokens && limitTokens > 0 ? Math.max(32_000, Math.min(Math.round(limitTokens), modelMax)) : undefined;
+    const updated = this.store.updateThread(threadId, { contextLimitTokens: normalized });
+    const rt = this.runtimes.get(threadId);
+    if (rt?.contextUsage) {
+      const effectiveLimit = this.resolveEffectiveLimit(threadId, modelMax);
+      const usedTokens =
+        rt.contextUsage.totalTokens > 0
+          ? rt.contextUsage.totalTokens
+          : Math.round((rt.contextUsage.usagePercentage / 100) * modelMax);
+      const effectivePct = effectiveLimit > 0 ? Number(((usedTokens / effectiveLimit) * 100).toFixed(2)) : 0;
+      rt.contextUsage = {
+        ...rt.contextUsage,
+        modelMaxTokens: modelMax,
+        effectiveLimitTokens: effectiveLimit,
+        effectivePercentage: effectivePct,
+        autoCompactThreshold: this.store.getSettings().autoCompactThresholdPercent || 95,
+        updatedAt: Date.now(),
+      };
+      this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
+      void this.maybeAutoCompact(threadId, rt);
+    }
+    return updated;
+  }
+
+  private async maybeAutoCompact(threadId: string, rt: ThreadRuntime): Promise<void> {
+    if (!rt.client.isAlive || rt.running || rt.autoCompacting || !rt.contextUsage) return;
+    const threshold = this.store.getSettings().autoCompactThresholdPercent || 95;
+    if (threshold <= 0) return;
+    if (rt.contextUsage.effectivePercentage < threshold) return;
+    if (Date.now() - rt.lastAutoCompactAt < 60_000) return;
+
+    rt.autoCompacting = true;
+    rt.lastAutoCompactAt = Date.now();
+    try {
+      const ok = await rt.client.compactSession();
+      if (ok) {
+        const usedK = Math.round(rt.contextUsage.totalTokens / 1000);
+        const limitK = Math.round(rt.contextUsage.effectiveLimitTokens / 1000);
+        const notice: TimelineItem = {
+          id: crypto.randomUUID(),
+          kind: 'system',
+          level: 'info',
+          text: `上下文已达 ${rt.contextUsage.effectivePercentage.toFixed(1)}%（${usedK}K / ${limitK}K），达到 ${threshold}% 阈值，已自动触发 Kiro 上下文压缩。`,
+          createdAt: Date.now(),
+        };
+        this.store.upsertTimelineItem(threadId, notice);
+        this.emit({ threadId, type: 'timeline_upsert', payload: notice });
+      }
+    } finally {
+      rt.autoCompacting = false;
+    }
+  }
+
+  private applyConfigOptions(
+    threadId: string,
+    rt: ThreadRuntime,
+    configOptions: Array<Record<string, unknown>>
+  ): void {
+    const modelOpt = configOptions.find((c) => c.id === 'model' || c.category === 'model');
+    if (modelOpt && Array.isArray(modelOpt.options)) {
+      const parsedModels: KiroModelOption[] = (modelOpt.options as Array<Record<string, unknown>>)
+        .map((opt) => {
+          const meta = ((opt._meta as Record<string, unknown> | undefined)?.kiro || {}) as Record<string, unknown>;
+          return {
+            id: String(opt.value || ''),
+            name: String(opt.name || opt.value || ''),
+            description: typeof opt.description === 'string' ? opt.description : undefined,
+            rateMultiplier: typeof meta.rateMultiplier === 'number' ? meta.rateMultiplier : undefined,
+            rateUnit: typeof meta.rateUnit === 'string' ? meta.rateUnit : undefined,
+            effortLevels: Array.isArray(meta.effortLevels) ? meta.effortLevels.map(String) : undefined,
+            defaultEffortLevel: typeof meta.defaultEffortLevel === 'string' ? meta.defaultEffortLevel : undefined,
+          };
+        })
+        .filter((m) => Boolean(m.id));
+      if (parsedModels.length > 0) {
+        rt.models = parsedModels;
+        const currentModelId = typeof modelOpt.currentValue === 'string' ? modelOpt.currentValue : undefined;
+        this.emit({
+          threadId,
+          type: 'models_updated',
+          payload: { models: parsedModels, currentModelId },
+        });
+      }
+    }
+
+    const effortOpt = configOptions.find((c) => c.id === 'effortLevel' || c.category === 'thought_level');
+    if (effortOpt && Array.isArray(effortOpt.options)) {
+      const levels = (effortOpt.options as Array<Record<string, unknown>>)
+        .map((o) => String(o.value || ''))
+        .filter(Boolean);
+      const currentEffort = typeof effortOpt.currentValue === 'string' ? effortOpt.currentValue : undefined;
+      rt.effortOptions = levels;
+      rt.currentEffort = currentEffort;
+      this.emit({
+        threadId,
+        type: 'effort_updated',
+        payload: { effortOptions: levels, currentEffort },
+      });
+    } else if (modelOpt) {
+      rt.effortOptions = [];
+      rt.currentEffort = undefined;
+      this.emit({
+        threadId,
+        type: 'effort_updated',
+        payload: { effortOptions: [], currentEffort: undefined },
+      });
     }
   }
 
@@ -359,6 +557,7 @@ export class AcpSessionManager {
       runtime.running = false;
       this.setThreadStatus(threadId, 'idle');
       this.emit({ threadId, type: 'turn_complete', payload: {} });
+      await this.maybeAutoCompact(threadId, runtime);
     } catch (err) {
       this.finalizeActiveAssistant(threadId);
       runtime.running = false;
@@ -524,6 +723,155 @@ export class AcpSessionManager {
       };
       this.store.upsertTimelineItem(threadId, item);
       this.emit({ threadId, type: 'timeline_upsert', payload: item });
+      return;
+    }
+
+    if (kind === 'config_option_update') {
+      if (rt && Array.isArray(update.configOptions)) {
+        this.applyConfigOptions(threadId, rt, update.configOptions as Array<Record<string, unknown>>);
+      }
+      return;
+    }
+
+    if (kind === 'session_info_update') {
+      const kiroMeta = ((update._meta as Record<string, unknown> | undefined)?.kiro || {}) as Record<string, unknown>;
+      const metaKind = String(kiroMeta.kind || '');
+
+      if (metaKind === 'context_usage' || kiroMeta.contextUsage) {
+        const cu = (kiroMeta.contextUsage || {}) as Record<string, unknown>;
+        const bd = (kiroMeta.breakdown || {}) as Record<string, unknown>;
+        const prev = rt?.contextUsage;
+
+        const parseCat = (raw: unknown, fallback: { tokens: number; percent: number }) => {
+          if (!raw || typeof raw !== 'object') return fallback;
+          const o = raw as Record<string, unknown>;
+          return {
+            tokens: typeof o.tokens === 'number' ? o.tokens : fallback.tokens,
+            percent: typeof o.percent === 'number' ? o.percent : fallback.percent,
+          };
+        };
+
+        const cfRaw = (bd.contextFiles || {}) as Record<string, unknown>;
+        const toolsRaw = (bd.tools || {}) as Record<string, unknown>;
+        const cfItems: ContextFileItem[] = Array.isArray(cfRaw.items)
+          ? (cfRaw.items as Array<Record<string, unknown>>).map((it) => ({
+              name: String(it.name || ''),
+              uri: typeof it.uri === 'string' ? it.uri : undefined,
+              tokens: typeof it.tokens === 'number' ? it.tokens : 0,
+              percent: typeof it.percent === 'number' ? it.percent : 0,
+              progressivelyLoaded: Boolean(it.progressivelyLoaded),
+            }))
+          : prev?.breakdown.contextFiles.items || [];
+
+        const contextFiles = {
+          ...parseCat(cfRaw, prev?.breakdown.contextFiles || { tokens: 0, percent: 0 }),
+          items: cfItems,
+        };
+        const toolsBase = parseCat(toolsRaw, prev?.breakdown.tools || { tokens: 0, percent: 0 });
+        const tools = {
+          ...toolsBase,
+          builtinTokens:
+            typeof (toolsRaw.builtin as Record<string, unknown> | undefined)?.tokens === 'number'
+              ? Number((toolsRaw.builtin as Record<string, unknown>).tokens)
+              : prev?.breakdown.tools.builtinTokens || 0,
+          mcpTokens:
+            typeof (toolsRaw.mcp as Record<string, unknown> | undefined)?.tokens === 'number'
+              ? Number((toolsRaw.mcp as Record<string, unknown>).tokens)
+              : prev?.breakdown.tools.mcpTokens || 0,
+        };
+        const memory = parseCat(bd.memory, prev?.breakdown.memory || { tokens: 0, percent: 0 });
+        const kiroResponses = parseCat(bd.kiroResponses, prev?.breakdown.kiroResponses || { tokens: 0, percent: 0 });
+        const yourPrompts = parseCat(bd.yourPrompts, prev?.breakdown.yourPrompts || { tokens: 0, percent: 0 });
+        const sessionFiles = parseCat(bd.sessionFiles, prev?.breakdown.sessionFiles || { tokens: 0, percent: 0 });
+
+        const totalTokens =
+          contextFiles.tokens +
+          tools.tokens +
+          memory.tokens +
+          kiroResponses.tokens +
+          yourPrompts.tokens +
+          sessionFiles.tokens;
+
+        const usagePct =
+          typeof cu.usagePercentage === 'number'
+            ? cu.usagePercentage
+            : typeof kiroMeta.usagePercentage === 'number'
+            ? kiroMeta.usagePercentage
+            : prev?.usagePercentage || 0;
+
+        const threshold =
+          typeof cu.summarizationThreshold === 'number'
+            ? cu.summarizationThreshold
+            : typeof kiroMeta.summarizationThreshold === 'number'
+            ? kiroMeta.summarizationThreshold
+            : prev?.summarizationThreshold || 80;
+
+        const modelMax = this.resolveModelMaxTokens(threadId);
+        const effectiveLimit = this.resolveEffectiveLimit(threadId, modelMax);
+        const effectiveTokens =
+          totalTokens > 0 ? totalTokens : Math.round((usagePct / 100) * modelMax);
+        const effectivePct =
+          effectiveLimit > 0 ? Number(((effectiveTokens / effectiveLimit) * 100).toFixed(2)) : Number(usagePct.toFixed(2));
+        const autoCompactThreshold = this.store.getSettings().autoCompactThresholdPercent || 95;
+
+        const nextUsage: ThreadContextUsage = {
+          usagePercentage: Number(usagePct.toFixed(2)),
+          summarizationThreshold: threshold,
+          totalTokens: effectiveTokens,
+          modelMaxTokens: modelMax,
+          effectiveLimitTokens: effectiveLimit,
+          effectivePercentage: effectivePct,
+          autoCompactThreshold,
+          breakdown: {
+            contextFiles,
+            tools,
+            memory,
+            kiroResponses,
+            yourPrompts,
+            sessionFiles,
+          },
+          updatedAt: Date.now(),
+        };
+
+        if (rt) {
+          rt.contextUsage = nextUsage;
+          if (!rt.running) {
+            void this.maybeAutoCompact(threadId, rt);
+          }
+        }
+        this.emit({ threadId, type: 'context_usage', payload: nextUsage });
+        return;
+      }
+
+      if (metaKind === 'turn_completion' && Array.isArray(kiroMeta.promptTurnSummaries)) {
+        const summaries = kiroMeta.promptTurnSummaries as Array<Record<string, unknown>>;
+        const creditEntry = summaries.find((s) => /credit/i.test(String(s.unit || s.unitPlural || '')));
+        const turnCredits = typeof creditEntry?.usage === 'number' ? creditEntry.usage : 0;
+        if (turnCredits > 0) {
+          const thread = this.store.getThread(threadId);
+          const record = {
+            id: crypto.randomUUID(),
+            threadId,
+            threadTitle: thread?.title || '未命名线程',
+            modelId: thread?.modelId || this.store.getSettings().defaultModel || 'auto',
+            credits: Number(turnCredits.toFixed(5)),
+            elapsedMs: typeof kiroMeta.elapsedTime === 'number' ? kiroMeta.elapsedTime : undefined,
+            timestamp: Date.now(),
+          };
+          this.store.recordCreditUsage(record);
+          const updatedThread = this.store.getThread(threadId);
+          this.emit({
+            threadId,
+            type: 'credit_usage',
+            payload: {
+              turnCredits: record.credits,
+              threadCredits: updatedThread?.creditsUsed || record.credits,
+              usageSummary: this.store.getUsageSummary(),
+            },
+          });
+        }
+        return;
+      }
       return;
     }
 

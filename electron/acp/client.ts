@@ -179,20 +179,57 @@ export class AcpProcessClient {
     return (res || {}) as Record<string, unknown>;
   }
 
-  async setModel(modelId: string): Promise<void> {
-    if (!this.isAlive || !this.sessionId) return;
+  async setConfigOption(configId: string, value: string): Promise<Record<string, unknown> | null> {
+    if (!this.isAlive || !this.sessionId) return null;
     try {
-      await this.sendRequest('session/set_model', {
+      const res = await this.sendRequest('session/set_config_option', {
+        sessionId: this.sessionId,
+        configId,
+        value,
+      });
+      return (res || null) as Record<string, unknown> | null;
+    } catch {
+      return null;
+    }
+  }
+
+  async setModel(modelId: string): Promise<Record<string, unknown> | null> {
+    if (!this.isAlive || !this.sessionId) return null;
+    // Kiro CLI v3 uses ACP session/set_config_option(configId: "model")
+    const v3Res = await this.setConfigOption('model', modelId);
+    if (v3Res) return v3Res;
+    // Fallback for Kiro CLI v2 or other ACP servers
+    try {
+      const res = await this.sendRequest('session/set_model', {
         sessionId: this.sessionId,
         modelId,
       });
+      return (res || null) as Record<string, unknown> | null;
     } catch {
-      // Optional ACP method; ignore if server doesn't implement it
+      return null;
+    }
+  }
+
+  async setEffortLevel(effort: string): Promise<Record<string, unknown> | null> {
+    return this.setConfigOption('effortLevel', effort);
+  }
+
+  async compactSession(): Promise<boolean> {
+    if (!this.isAlive || !this.sessionId) return false;
+    try {
+      await this.sendRequest('_kiro/session/compact', {
+        sessionId: this.sessionId,
+      });
+      return true;
+    } catch {
+      return false;
     }
   }
 
   async setMode(modeId: string): Promise<void> {
     if (!this.isAlive || !this.sessionId) return;
+    const v3Res = await this.setConfigOption('mode', modeId);
+    if (v3Res) return;
     try {
       await this.sendRequest('session/set_mode', {
         sessionId: this.sessionId,
@@ -311,6 +348,14 @@ export class AcpProcessClient {
     params: Record<string, unknown>
   ): Promise<void> {
     try {
+      // Kiro CLI v3 asks client for terminal shell type during session initialization
+      if (method === '_kiro/terminal/shell_type') {
+        this.sendResponse(id, {
+          shellType: process.platform === 'win32' ? 'powershell' : 'bash',
+        });
+        return;
+      }
+
       if (method === 'session/request_permission') {
         const result = await this.callbacks.onPermissionRequest(params);
         this.sendResponse(id, result);

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
   FolderOpen,
@@ -51,12 +52,15 @@ export const Sidebar: React.FC = () => {
     activeProjectId,
     activeThreadId,
     skills,
+    settings,
     addProjectViaPicker,
     deleteProject,
     createThread,
     selectThread,
     renameThread,
+    archiveThread,
     deleteThread,
+    setStorageModalOpen,
     showToast,
   } = useAppStore();
 
@@ -65,12 +69,14 @@ export const Sidebar: React.FC = () => {
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
 
+  const archivedCount = useMemo(() => threads.filter((t) => Boolean(t.archivedAt)).length, [threads]);
+
   const filteredByProject = useMemo(() => {
     const q = query.trim().toLowerCase();
     const map = new Map<string, Thread[]>();
     for (const p of projects) {
       const list = threads
-        .filter((t) => t.projectId === p.id)
+        .filter((t) => t.projectId === p.id && !t.archivedAt)
         .filter((t) => !q || t.title.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
         .sort((a, b) => b.updatedAt - a.updatedAt);
       map.set(p.id, list);
@@ -276,6 +282,17 @@ export const Sidebar: React.FC = () => {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    void archiveThread(thread.id);
+                                  }}
+                                  title="归档此线程"
+                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                >
+                                  <Archive className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     void deleteThread(thread.id, thread.mode === 'worktree');
                                   }}
                                   title={thread.mode === 'worktree' ? '删除线程并清理 Worktree' : '删除线程'}
@@ -304,7 +321,18 @@ export const Sidebar: React.FC = () => {
             <Sparkles className="h-3 w-3" />
             <span>已发现 {skills.length} 个 Kiro 技能</span>
           </span>
-          <span className="font-mono text-[10px]">输入 / 调用</span>
+          <button
+            type="button"
+            onClick={() => setStorageModalOpen(true)}
+            className="flex items-center gap-1 text-[10.5px] hover:text-[var(--text-primary)]"
+            title="打开归档与磁盘清理管理"
+          >
+            <Archive className="h-3 w-3" />
+            <span>
+              已归档 {archivedCount}
+              {settings.autoArchiveDays > 0 ? ` · ${settings.autoArchiveDays}天` : ''}
+            </span>
+          </button>
         </div>
         <button
           type="button"

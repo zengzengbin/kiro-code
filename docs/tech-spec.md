@@ -16,12 +16,15 @@
 | Kiro 资源发现 | `electron/kiro/discovery.ts` | 自动定位 `kiro-cli.exe`、检测版本/登录/ACP 支持、扫描 `~/.kiro` 与项目 `.kiro` 的 Skills / Steering / Agents |
 | Git 与文件服务 | `electron/git/gitService.ts` | Git 状态与 numstat 统计、Unified Diff、Stage/Unstage/Revert、Worktree 创建与清理、文件树与模糊搜索 |
 | 内嵌终端 | `electron/terminal/ptyManager.ts` | 优先加载可选 `node-pty`，缺省自动降级为 PowerShell 子进程流式交互，避免 Windows 无 C++ 编译工具链导致安装失败 |
-| 本地持久化 | `electron/storage/store.ts` | 原子写入（`.tmp` + rename）保存项目、线程、时间线与设置到 `userData/kiro-code-data/state.json` |
+| 本地持久化 | `electron/storage/store.ts` | 原子写入保存项目、线程、时间线、积分消耗台账与设置，提供 7/14/30 天自动归档与已归档清理 |
+| 磁盘维护服务 | `electron/storage/maintenance.ts` | 白名单扫描并清理已归档对话、`~/.kiro/sessions` 与 `~/.kiro/logs` 过期缓存，严格不触碰项目目录 |
 
 ## 3. 关键技术决策与踩坑结论
 
-1. **自研轻量 ACP 客户端替代强校验 SDK**：
-   - `kiro-cli 3.10.0` 默认启用 v3 ACP 引擎（需传 `--workspace-trust trusted`，仅选择非默认 Agent 时传 `--agent <name>`）。自研客户端对扩展字段宽容度更高，且零额外运行时依赖。
+1. **自研轻量 ACP 客户端与 V3 实机适配**：
+   - `kiro-cli 3.10.0` V3 引擎在 `session/new` 时会反向请求 `_kiro/terminal/shell_type`，客户端必须响应 `{ shellType: 'powershell' }`，否则建会话阻塞。
+   - V3 不支持 `session/set_model`，切换模型与思考深度必须走 `session/set_config_option`（`configId: 'model' | 'effortLevel'`）；启动阶段通过 `kiro-cli chat --list-models --format json` 预载 24 个模型。
+   - V3 通过 `session/update`（`session_info_update`）实时上报 `context_usage`（占比 + 分项 token）、`turn_completion`（每轮精确 `credits`），并支持 `_kiro/session/compact` 一键压缩上下文。
 2. **Kiro CLI Windows 登录机制**：
    - 无参运行 `kiro-cli login` 会在终端等待交互选择登录方式；在 Electron GUI 进程直接 `spawn('powershell.exe')` 会隐藏控制台导致卡死无法弹浏览器。
    - 解决方案：GUI 提供 Google（`--social google`）、GitHub（`--social github`）、AWS Builder ID（`--license free`）直连参数，同时解析输出中的 OAuth URL 并由 `shell.openExternal` 兜底打开；手动登录模式通过 `cmd.exe /c start` 强制弹出可见前台终端。

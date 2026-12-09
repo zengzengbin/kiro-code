@@ -4,18 +4,18 @@
 
 ## 已完成
 
-- 安装 Windows 原生 Kiro CLI 3.10.0 并卸载干净 Kiro IDE，实测 ACP 握手通过 — 证据：`kiro-cli.exe --version` 输出 `3.10.0` 且 `kiro-cli acp` 返回 `protocolVersion: 1`
-- 完成高仿 Codex 简体中文桌面端（ACP 多线程、`/技能名`、`@文件`、队列、Diff 审查、Worktree、终端） — 证据：`npm run typecheck`、`npm test`（3/3）、`npm run build` 全部通过
-- 修复登录不弹浏览器问题，上线 Google/GitHub/Builder ID 直连浏览器授权与可见终端兜底弹窗 — 证据：`src/components/LoginModal.tsx` 与 `electron/main.ts` 已构建并通过测试
-- 打包 Windows 安装包与便携版 EXE 并创建桌面快捷方式 — 证据：`release/Kiro-Code-Setup-0.1.0.exe`、`release/Kiro-Code-Portable-0.1.0.exe` 及启动冒烟 `PACKAGED_EXE_OK`
-- 完成 project-init 规范落地（`AGENTS.md`、`docs/` 四件套、`scripts/check_handoff.py`） — 证据：`python scripts/check_handoff.py docs/handoff.md` 通过
+- 打通 V3 真实模型（24 模型）、思考深度选择与 `shell_type` 响应 — 证据：`electron/kiro/discovery.ts`、`electron/acp/client.ts`、`src/components/Composer.tsx`
+- 上线线程上下文占用环、自定义上限（256K/512K/1M 及任意数值）与 95% 自动压缩 — 证据：`electron/acp/manager.ts`、`src/components/Composer.tsx`
+- 上线集成式额度/积分中心、7/14/30 天自动归档与安全磁盘清理（不删业务产出） — 证据：`src/components/UsageModal.tsx`、`src/components/StorageModal.tsx`、`npm test` 4/4 通过
+- 实现右侧面板快捷缩回/展开（含 `Ctrl+Shift+B` 与边缘展开条） — 证据：`src/App.tsx`、`src/components/TitleBar.tsx`、`npm run typecheck` 与 `npm run build` 通过
+- 迁移全局 `AGENTS.md`、25 个 ZCode Skills 及 2 个继承父级模型的 Kiro 子 Agent — 证据：实测 `kiro-cli acp` 识别 `AGENTS(global)` 与 25 个技能
 
 ## 正在做
 
-- 准备进入阶段 3：等待用户完成 Kiro 账号登录后进行真实 `kiro-cli acp` 端到端对话联调
-- 下一步：用户点击桌面 `Kiro Code` 图标完成登录后，验证真实流式对话、`/技能名` 触发、工具权限审批卡片与右侧 Diff 自动刷新
+- 阶段 3 已交付，等待用户双击桌面 `Kiro Code` 实测全部新增能力并反馈体验
+- 下一步：根据用户实机反馈进入阶段 4 高阶增强
 
 ## 待验证
 
-- 真实登录后 `kiro-cli acp` v3 引擎的实际 `session/update`、模型列表及权限回调载荷格式是否完全契合当前解析逻辑
-- 【待决策】阶段 4 优先级：是否需要 Worktree 一键合并回主分支、Kiro MCP 可视化管理或左右分栏 Diff 视图
+- 用户实机验证新版 `.exe` 的模型/思考深度切换、自定义上下文 95% 自动压缩、积分中心、归档清理与右侧栏收展
+- 【待决策】阶段 4 优先级：Worktree 一键合并回主分支、Kiro MCP/Steering 管理或分栏 Diff 视图

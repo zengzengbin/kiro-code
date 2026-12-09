@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   AppSettings,
+  CleanupResult,
   GitStatusSummary,
   KiroAgent,
   KiroEnvironment,
@@ -11,11 +12,14 @@ import type {
   Project,
   QueuedPrompt,
   SlashCommand,
+  StorageDiskSummary,
   Thread,
+  ThreadContextUsage,
   ThreadMode,
   ThreadStatus,
   ThreadStreamEvent,
   TimelineItem,
+  UsageSummary,
 } from '@shared/types';
 
 export type RightPanelTab = 'diff' | 'files';
@@ -33,11 +37,17 @@ interface AppStoreState {
   kiroEnv: KiroEnvironment | null;
   skills: KiroSkill[];
   agents: KiroAgent[];
+  globalModels: KiroModelOption[];
   localSlashCommands: SlashCommand[];
   acpSlashCommands: Record<string, SlashCommand[]>;
   threadModels: Record<string, KiroModelOption[]>;
+  threadEfforts: Record<string, { effortOptions: string[]; currentEffort?: string }>;
+  threadContextUsage: Record<string, ThreadContextUsage | null>;
   queues: Record<string, QueuedPrompt[]>;
   pendingPermissions: Record<string, PermissionRequest[]>;
+
+  usageSummary: UsageSummary | null;
+  storageSummary: StorageDiskSummary | null;
 
   gitStatus: GitStatusSummary | null;
   diffRefreshTick: number;
@@ -49,14 +59,19 @@ interface AppStoreState {
   terminalOpen: boolean;
   settingsOpen: boolean;
   loginModalOpen: boolean;
+  usageModalOpen: boolean;
+  storageModalOpen: boolean;
   composerDraftInjection: string | null;
   toast: { message: string; level: 'info' | 'error' } | null;
 
   // Actions
   bootstrap: () => Promise<void>;
   refreshKiroEnv: (customPath?: string) => Promise<void>;
+  refreshModels: (customPath?: string) => Promise<void>;
   refreshResources: (cwd?: string) => Promise<void>;
   refreshGitStatus: (cwd?: string) => Promise<void>;
+  refreshUsageSummary: () => Promise<void>;
+  refreshStorageSummary: (retentionDays?: number) => Promise<void>;
 
   addProjectViaPicker: () => Promise<Project | null>;
   addProjectByPath: (folderPath: string) => Promise<Project>;
@@ -66,10 +81,23 @@ interface AppStoreState {
   selectThread: (threadId: string) => Promise<void>;
   createThread: (projectId: string, mode?: ThreadMode, title?: string) => Promise<Thread>;
   renameThread: (threadId: string, title: string) => Promise<void>;
+  archiveThread: (threadId: string) => Promise<void>;
+  restoreThread: (threadId: string) => Promise<void>;
   deleteThread: (threadId: string, removeWorktreeDir?: boolean) => Promise<void>;
   setThreadPermissionMode: (threadId: string, mode: PermissionMode) => Promise<void>;
   setThreadAgent: (threadId: string, agentName: string) => Promise<void>;
   setThreadModel: (threadId: string, modelId: string) => Promise<void>;
+  setThreadEffort: (threadId: string, effortLevel: string) => Promise<void>;
+  setThreadContextLimit: (threadId: string, limitTokens: number | null) => Promise<void>;
+  compactSession: (threadId: string) => Promise<void>;
+
+  runAutoArchiveNow: (days?: number) => Promise<number>;
+  cleanStorage: (options: {
+    purgeArchivedThreads?: boolean;
+    cleanOldKiroSessions?: boolean;
+    cleanOldKiroLogs?: boolean;
+    olderThanDays?: number;
+  }) => Promise<CleanupResult>;
 
   sendPrompt: (threadId: string, text: string) => Promise<void>;
   cancelTurn: (threadId: string) => Promise<void>;
@@ -84,6 +112,8 @@ interface AppStoreState {
   setTerminalOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setLoginModalOpen: (open: boolean) => void;
+  setUsageModalOpen: (open: boolean) => void;
+  setStorageModalOpen: (open: boolean) => void;
   injectComposerText: (text: string) => void;
   consumeComposerInjection: () => void;
   showToast: (message: string, level?: 'info' | 'error') => void;
@@ -95,9 +125,20 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   kiroBinaryPath: '',
   defaultAgent: 'kiro_default',
+  defaultModel: 'auto',
+  defaultContextLimitTokens: undefined,
+  autoCompactThresholdPercent: 95,
   defaultPermissionMode: 'ask',
   fontSize: 14,
   autoRefreshDiff: true,
+  autoArchiveDays: 14,
+  autoCleanLogsDays: 14,
+  quotaPlan: {
+    planName: 'Free 免费版',
+    monthlyCreditLimit: 50,
+    billingCycleStartDay: 1,
+    manualBaselineUsed: 0,
+  },
 };
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -113,11 +154,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   kiroEnv: null,
   skills: [],
   agents: [],
+  globalModels: [],
   localSlashCommands: [],
   acpSlashCommands: {},
   threadModels: {},
+  threadEfforts: {},
+  threadContextUsage: {},
   queues: {},
   pendingPermissions: {},
+
+  usageSummary: null,
+  storageSummary: null,
 
   gitStatus: null,
   diffRefreshTick: 0,
@@ -128,12 +175,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   terminalOpen: false,
   settingsOpen: false,
   loginModalOpen: false,
+  usageModalOpen: false,
+  storageModalOpen: false,
   composerDraftInjection: null,
   toast: null,
 
   bootstrap: async () => {
     const initial = await window.kiroApi.getInitialState();
-    const firstThread = initial.threads[0] || null;
+    const activeThreads = initial.threads.filter((t) => !t.archivedAt);
+    const firstThread = activeThreads[0] || null;
     const firstProject =
       (firstThread && initial.projects.find((p) => p.id === firstThread.projectId)) ||
       initial.projects[0] ||
@@ -152,7 +202,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const activeCwd = firstThread?.cwd || firstProject?.path;
     await Promise.all([
       get().refreshKiroEnv(initial.settings.kiroBinaryPath),
+      get().refreshModels(initial.settings.kiroBinaryPath),
       get().refreshResources(activeCwd),
+      get().refreshUsageSummary(),
+      get().refreshStorageSummary(initial.settings.autoArchiveDays),
       activeCwd ? get().refreshGitStatus(activeCwd) : Promise.resolve(),
     ]);
 
@@ -162,6 +215,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         queues: { ...s.queues, [firstThread.id]: rt.queue },
         acpSlashCommands: { ...s.acpSlashCommands, [firstThread.id]: rt.acpCommands },
         threadModels: { ...s.threadModels, [firstThread.id]: rt.models },
+        threadEfforts: {
+          ...s.threadEfforts,
+          [firstThread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
+        },
+        threadContextUsage: { ...s.threadContextUsage, [firstThread.id]: rt.contextUsage },
         pendingPermissions: { ...s.pendingPermissions, [firstThread.id]: rt.pendingPermissions },
       }));
     }
@@ -171,6 +229,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     try {
       const env = await window.kiroApi.inspectKiroEnv(customPath);
       set({ kiroEnv: env });
+      if (env.installed && env.authenticated && get().globalModels.length === 0) {
+        void get().refreshModels(customPath);
+      }
     } catch (err) {
       set({
         kiroEnv: {
@@ -183,6 +244,35 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           error: err instanceof Error ? err.message : String(err),
         },
       });
+    }
+  },
+
+  refreshModels: async (customPath) => {
+    try {
+      const res = await window.kiroApi.listKiroModels(customPath);
+      if (res.models.length > 0) {
+        set({ globalModels: res.models });
+      }
+    } catch {
+      // ignore
+    }
+  },
+
+  refreshUsageSummary: async () => {
+    try {
+      const summary = await window.kiroApi.getUsageSummary();
+      set({ usageSummary: summary });
+    } catch {
+      // ignore
+    }
+  },
+
+  refreshStorageSummary: async (retentionDays) => {
+    try {
+      const summary = await window.kiroApi.inspectStorageDisk(retentionDays);
+      set({ storageSummary: summary });
+    } catch {
+      // ignore
     }
   },
 
@@ -282,6 +372,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       queues: { ...s.queues, [thread.id]: rt.queue },
       acpSlashCommands: { ...s.acpSlashCommands, [thread.id]: rt.acpCommands },
       threadModels: { ...s.threadModels, [thread.id]: rt.models },
+      threadEfforts: {
+        ...s.threadEfforts,
+        [thread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
+      },
+      threadContextUsage: { ...s.threadContextUsage, [thread.id]: rt.contextUsage },
       pendingPermissions: { ...s.pendingPermissions, [thread.id]: rt.pendingPermissions },
     }));
   },
@@ -307,6 +402,30 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
     }));
+  },
+
+  archiveThread: async (threadId) => {
+    const updated = await window.kiroApi.archiveThread(threadId);
+    if (!updated) return;
+    const nextThreads = get().threads.map((t) => (t.id === threadId ? updated : t));
+    const activeRemaining = nextThreads.filter((t) => !t.archivedAt);
+    const wasActive = get().activeThreadId === threadId;
+    set({
+      threads: nextThreads,
+      activeThreadId: wasActive ? activeRemaining[0]?.id || null : get().activeThreadId,
+    });
+    void get().refreshStorageSummary();
+    get().showToast('线程已归档（业务代码不受影响）');
+  },
+
+  restoreThread: async (threadId) => {
+    const updated = await window.kiroApi.restoreThread(threadId);
+    if (!updated) return;
+    set((s) => ({
+      threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
+    }));
+    void get().refreshStorageSummary();
+    get().showToast(`已恢复线程：${updated.title}`);
   },
 
   deleteThread: async (threadId, removeWorktreeDir = false) => {
@@ -350,6 +469,69 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => ({
       threads: s.threads.map((t) => (t.id === threadId ? { ...t, modelId } : t)),
     }));
+    get().showToast(`已切换模型：${modelId}`);
+  },
+
+  setThreadEffort: async (threadId, effortLevel) => {
+    await window.kiroApi.switchEffort(threadId, effortLevel);
+    set((s) => ({
+      threads: s.threads.map((t) => (t.id === threadId ? { ...t, effortLevel } : t)),
+      threadEfforts: {
+        ...s.threadEfforts,
+        [threadId]: {
+          effortOptions: s.threadEfforts[threadId]?.effortOptions || [],
+          currentEffort: effortLevel,
+        },
+      },
+    }));
+  },
+
+  setThreadContextLimit: async (threadId, limitTokens) => {
+    const updated = await window.kiroApi.setThreadContextLimit(threadId, limitTokens);
+    if (updated) {
+      set((s) => ({
+        threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
+      }));
+      const label = updated.contextLimitTokens
+        ? `${Math.round(updated.contextLimitTokens / 1000)}K`
+        : '模型默认上限';
+      get().showToast(`已设置当前线程上下文上限：${label}（达 95% 自动压缩）`);
+    }
+  },
+
+  compactSession: async (threadId) => {
+    const ok = await window.kiroApi.compactSession(threadId);
+    if (ok) {
+      get().showToast('已触发 Kiro 上下文压缩');
+    } else {
+      get().showToast('当前线程尚未启动 ACP 会话或暂无需压缩', 'error');
+    }
+  },
+
+  runAutoArchiveNow: async (days) => {
+    const archived = await window.kiroApi.runAutoArchiveNow(days);
+    const initial = await window.kiroApi.getInitialState();
+    const activeRemaining = initial.threads.filter((t) => !t.archivedAt);
+    set((s) => ({
+      threads: initial.threads,
+      activeThreadId:
+        s.activeThreadId && activeRemaining.some((t) => t.id === s.activeThreadId)
+          ? s.activeThreadId
+          : activeRemaining[0]?.id || null,
+    }));
+    await get().refreshStorageSummary(days);
+    return archived.length;
+  },
+
+  cleanStorage: async (options) => {
+    const res = await window.kiroApi.cleanStorage(options);
+    const initial = await window.kiroApi.getInitialState();
+    set({
+      threads: initial.threads,
+      timelines: initial.timelines,
+    });
+    await get().refreshStorageSummary(options.olderThanDays);
+    return res;
   },
 
   sendPrompt: async (threadId, text) => {
@@ -437,6 +619,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ settings: updated });
     if (patch.kiroBinaryPath !== undefined) {
       await get().refreshKiroEnv(updated.kiroBinaryPath);
+      await get().refreshModels(updated.kiroBinaryPath);
+    }
+    if (patch.quotaPlan !== undefined) {
+      await get().refreshUsageSummary();
+    }
+    if (patch.autoArchiveDays !== undefined) {
+      await get().refreshStorageSummary(updated.autoArchiveDays);
     }
   },
 
@@ -447,6 +636,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setTerminalOpen: (open) => set({ terminalOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setLoginModalOpen: (open) => set({ loginModalOpen: open }),
+  setUsageModalOpen: (open) => {
+    set({ usageModalOpen: open });
+    if (open) void get().refreshUsageSummary();
+  },
+  setStorageModalOpen: (open) => {
+    set({ storageModalOpen: open });
+    if (open) void get().refreshStorageSummary();
+  },
   injectComposerText: (text) => set({ composerDraftInjection: text }),
   consumeComposerInjection: () => set({ composerDraftInjection: null }),
   showToast: (message, level = 'info') => {
@@ -551,8 +748,43 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set((s) => ({
         threadModels: { ...s.threadModels, [threadId]: models },
         threads: currentModelId
-          ? s.threads.map((t) => (t.id === threadId && !t.modelId ? { ...t, modelId: currentModelId } : t))
+          ? s.threads.map((t) => (t.id === threadId ? { ...t, modelId: currentModelId } : t))
           : s.threads,
+      }));
+      return;
+    }
+
+    if (type === 'effort_updated') {
+      const { effortOptions, currentEffort } = payload as {
+        effortOptions: string[];
+        currentEffort?: string;
+      };
+      set((s) => ({
+        threadEfforts: { ...s.threadEfforts, [threadId]: { effortOptions, currentEffort } },
+        threads: currentEffort
+          ? s.threads.map((t) => (t.id === threadId ? { ...t, effortLevel: currentEffort } : t))
+          : s.threads,
+      }));
+      return;
+    }
+
+    if (type === 'context_usage') {
+      const usage = payload as ThreadContextUsage;
+      set((s) => ({
+        threadContextUsage: { ...s.threadContextUsage, [threadId]: usage },
+      }));
+      return;
+    }
+
+    if (type === 'credit_usage') {
+      const { threadCredits, usageSummary } = payload as {
+        turnCredits: number;
+        threadCredits: number;
+        usageSummary: UsageSummary;
+      };
+      set((s) => ({
+        usageSummary,
+        threads: s.threads.map((t) => (t.id === threadId ? { ...t, creditsUsed: threadCredits } : t)),
       }));
       return;
     }
