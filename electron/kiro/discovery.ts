@@ -94,6 +94,13 @@ async function runBinary(binary: string, args: string[], timeout = 8000): Promis
   }
 }
 
+/** Parse `kiro-cli whoami` plain output, e.g. "Logged in with Google\nEmail: a@b.com". */
+export function parseWhoamiOutput(text: string): { email: string | null; provider: string | null } {
+  const email = text.match(/^\s*Email:\s*(\S+@\S+)\s*$/im)?.[1] ?? null;
+  const provider = text.match(/Logged in with\s+([^\r\n]+)/i)?.[1]?.trim() ?? null;
+  return { email, provider };
+}
+
 export async function inspectKiroEnvironment(customPath?: string): Promise<KiroEnvironment> {
   const binaryPath = findKiroBinary(customPath);
   if (!binaryPath) {
@@ -118,13 +125,15 @@ export async function inspectKiroEnvironment(customPath?: string): Promise<KiroE
   const whoamiText = [whoamiRes.stdout, whoamiRes.stderr].filter(Boolean).join('\n').trim();
   const looksLoggedOut = /not logged in|unauthenticated|please log in|no active|login/i.test(whoamiText);
   const authenticated = whoamiRes.ok && Boolean(whoamiRes.stdout) && !looksLoggedOut;
+  const account = parseWhoamiOutput(whoamiRes.stdout);
 
   return {
     installed: true,
     binaryPath,
     version,
     authenticated,
-    accountSummary: authenticated ? whoamiRes.stdout.split(/\r?\n/)[0] : null,
+    accountSummary: authenticated ? account.email || whoamiRes.stdout.split(/\r?\n/)[0] : null,
+    accountProvider: authenticated ? account.provider : null,
     acpSupported: acpHelpRes.ok,
     error: !verRes.ok ? verRes.stderr || '无法执行 kiro-cli --version' : undefined,
   };

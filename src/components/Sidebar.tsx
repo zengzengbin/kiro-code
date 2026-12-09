@@ -53,9 +53,13 @@ export const Sidebar: React.FC = () => {
     activeThreadId,
     skills,
     settings,
+    kiroEnv,
+    setLoginModalOpen,
+    setUsageModalOpen,
     addProjectViaPicker,
     deleteProject,
     createThread,
+    openHome,
     selectThread,
     renameThread,
     autoTitleThread,
@@ -89,6 +93,11 @@ export const Sidebar: React.FC = () => {
     const pid = activeProjectId || projects[0]?.id;
     if (!pid) {
       await addProjectViaPicker();
+      return;
+    }
+    // Local thread: go to home page, the thread is created on first send (no empty "新会话" piling up)
+    if (mode === 'local') {
+      openHome(pid);
       return;
     }
     try {
@@ -185,7 +194,7 @@ export const Sidebar: React.FC = () => {
                   <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
                     <button
                       type="button"
-                      onClick={() => void createThread(project.id, 'local')}
+                      onClick={() => openHome(project.id)}
                       title="在此项目新建会话"
                       className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                     >
@@ -354,6 +363,45 @@ export const Sidebar: React.FC = () => {
           <FolderPlus className="h-3.5 w-3.5" />
           <span>添加项目目录</span>
         </button>
+
+        {/* Logged-in Kiro account */}
+        {(() => {
+          const loggedIn = Boolean(kiroEnv?.authenticated);
+          const account = loggedIn ? kiroEnv?.accountSummary || '已登录' : '未登录 Kiro 账号';
+          return (
+            <button
+              type="button"
+              onClick={() => (loggedIn ? setUsageModalOpen(true) : setLoginModalOpen(true))}
+              title={loggedIn ? `当前登录：${account}（点击查看额度与积分）` : '点击登录 Kiro 账号'}
+              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-[var(--bg-hover)]"
+            >
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                  loggedIn
+                    ? 'bg-[var(--accent-bg)] text-[var(--accent-fg)]'
+                    : 'border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]'
+                }`}
+              >
+                {loggedIn ? account.charAt(0).toUpperCase() : '?'}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium text-[var(--text-primary)]">{account}</span>
+                <span className="block truncate text-[10.5px] text-[var(--text-muted)]">
+                  {loggedIn
+                    ? kiroEnv?.accountProvider
+                      ? `${kiroEnv.accountProvider} 登录`
+                      : 'Kiro 账号'
+                    : kiroEnv?.installed
+                      ? '点击登录'
+                      : '未检测到 kiro-cli'}
+                </span>
+              </span>
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${loggedIn ? 'bg-emerald-500' : 'bg-amber-500'}`}
+              />
+            </button>
+          );
+        })()}
       </div>
     </aside>
   );

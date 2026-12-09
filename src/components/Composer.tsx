@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   AtSign,
-  Bot,
   Cpu,
   Gauge,
   ListOrdered,
@@ -78,17 +77,81 @@ const SOURCE_BADGE: Record<SlashCommand['source'], { label: string; cls: string 
   builtin: { label: '内置', cls: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]' },
 };
 
-const BUILTIN_AGENT_LABELS: Record<string, string> = {
-  kiro_default: '默认智能体',
-  kiro_planner: '规划智能体',
-  kiro_help: '帮助助手',
+/** Home-page composer: no thread yet; the first send creates a new thread in the active project. */
+const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
+  const createThread = useAppStore((s) => s.createThread);
+  const sendPrompt = useAppStore((s) => s.sendPrompt);
+  const showToast = useAppStore((s) => s.showToast);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, [projectId]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [text]);
+
+  const handleSubmit = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setText('');
+    try {
+      const thread = await createThread(projectId, 'local');
+      await sendPrompt(thread.id, trimmed);
+    } catch (err) {
+      setText(trimmed);
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="shrink-0 px-5 pb-4 pt-1">
+      <div className="relative mx-auto max-w-3xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xs transition focus-within:border-[var(--border-strong)]">
+        <textarea
+          ref={textareaRef}
+          rows={2}
+          value={text}
+          disabled={busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void handleSubmit();
+            }
+          }}
+          placeholder="描述要完成的任务，发送后自动新建会话…"
+          className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+        />
+        <div className="flex items-center justify-end px-2 pb-2 pt-1">
+          <button
+            type="button"
+            disabled={!text.trim() || busy}
+            onClick={() => void handleSubmit()}
+            title="发送 (Enter)"
+            className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 export const Composer: React.FC = () => {
   const {
     threads,
     activeThreadId,
-    agents,
+    activeProjectId,
     globalModels,
     localSlashCommands,
     acpSlashCommands,
@@ -102,7 +165,6 @@ export const Composer: React.FC = () => {
     cancelTurn,
     removeQueuedPrompt,
     setThreadPermissionMode,
-    setThreadAgent,
     setThreadModel,
     setThreadEffort,
     setThreadContextLimit,
@@ -228,7 +290,7 @@ export const Composer: React.FC = () => {
     };
   }, [text, activeThread]);
 
-  if (!activeThread) return null;
+  if (!activeThread) return activeProjectId ? <HomeComposer projectId={activeProjectId} /> : null;
 
   const isRunning = activeThread.status === 'running' || activeThread.status === 'waiting-approval';
   const queue = queues[activeThread.id] || [];
@@ -355,6 +417,8 @@ export const Composer: React.FC = () => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Let an active IME (e.g. Chinese Pinyin) consume Enter/arrows/Tab while composing
+    if (e.nativeEvent.isComposing) return;
     if (slashMatch !== null && filteredSlash.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -554,22 +618,6 @@ export const Composer: React.FC = () => {
               </button>
 
               <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
-
-              {/* Agent selector */}
-              <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
-                <Bot className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                <select
-                  value={activeThread.agentName || 'kiro_default'}
-                  onChange={(e) => void setThreadAgent(activeThread.id, e.target.value)}
-                  className="max-w-[96px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
-                >
-                  {agents.map((a) => (
-                    <option key={a.name} value={a.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                      {BUILTIN_AGENT_LABELS[a.name] || a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
 
               {/* Model selector (Claude 5.5 series) */}
               <label

@@ -78,6 +78,7 @@ interface AppStoreState {
   deleteProject: (projectId: string) => Promise<void>;
 
   selectProject: (projectId: string) => void;
+  openHome: (projectId: string) => void;
   selectThread: (threadId: string) => Promise<void>;
   createThread: (projectId: string, mode?: ThreadMode, title?: string) => Promise<Thread>;
   renameThread: (threadId: string, title: string) => Promise<void>;
@@ -173,7 +174,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   diffRefreshTick: 0,
 
   sidebarOpen: true,
-  rightPanelOpen: true,
+  rightPanelOpen: false,
   rightPanelTab: 'diff',
   terminalOpen: false,
   settingsOpen: false,
@@ -185,10 +186,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   bootstrap: async () => {
     const initial = await window.kiroApi.getInitialState();
-    const activeThreads = initial.threads.filter((t) => !t.archivedAt);
-    const firstThread = activeThreads[0] || null;
+    // Launch into the home page of the most recently used project; never auto-open a history thread
+    const latestThread =
+      initial.threads.filter((t) => !t.archivedAt).sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
     const firstProject =
-      (firstThread && initial.projects.find((p) => p.id === firstThread.projectId)) ||
+      (latestThread && initial.projects.find((p) => p.id === latestThread.projectId)) ||
       initial.projects[0] ||
       null;
 
@@ -199,10 +201,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       timelines: initial.timelines,
       settings: initial.settings,
       activeProjectId: firstProject?.id || null,
-      activeThreadId: firstThread?.id || null,
+      activeThreadId: null,
     });
 
-    const activeCwd = firstThread?.cwd || firstProject?.path;
+    const activeCwd = firstProject?.path;
     await Promise.all([
       get().refreshKiroEnv(initial.settings.kiroBinaryPath),
       get().refreshModels(initial.settings.kiroBinaryPath),
@@ -211,21 +213,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       get().refreshStorageSummary(initial.settings.autoArchiveDays),
       activeCwd ? get().refreshGitStatus(activeCwd) : Promise.resolve(),
     ]);
-
-    if (firstThread) {
-      const rt = await window.kiroApi.getThreadRuntimeInfo(firstThread.id);
-      set((s) => ({
-        queues: { ...s.queues, [firstThread.id]: rt.queue },
-        acpSlashCommands: { ...s.acpSlashCommands, [firstThread.id]: rt.acpCommands },
-        threadModels: { ...s.threadModels, [firstThread.id]: rt.models },
-        threadEfforts: {
-          ...s.threadEfforts,
-          [firstThread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
-        },
-        threadContextUsage: { ...s.threadContextUsage, [firstThread.id]: rt.contextUsage },
-        pendingPermissions: { ...s.pendingPermissions, [firstThread.id]: rt.pendingPermissions },
-      }));
-    }
   },
 
   refreshKiroEnv: async (customPath) => {
@@ -314,10 +301,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const project = await window.kiroApi.pickProjectFolder();
       if (!project) return null;
       const existing = get().projects.filter((p) => p.id !== project.id);
-      set({ projects: [project, ...existing], activeProjectId: project.id });
-      const thread = await get().createThread(project.id, 'local');
-      await get().refreshResources(thread.cwd);
-      await get().refreshGitStatus(thread.cwd);
+      set({ projects: [project, ...existing] });
+      get().openHome(project.id);
       return project;
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : String(err), 'error');
@@ -328,10 +313,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   addProjectByPath: async (folderPath) => {
     const project = await window.kiroApi.addProjectPath(folderPath);
     const existing = get().projects.filter((p) => p.id !== project.id);
-    set({ projects: [project, ...existing], activeProjectId: project.id });
-    const thread = await get().createThread(project.id, 'local');
-    await get().refreshResources(thread.cwd);
-    await get().refreshGitStatus(thread.cwd);
+    set({ projects: [project, ...existing] });
+    get().openHome(project.id);
     return project;
   },
 
@@ -360,6 +343,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       void get().refreshResources(project.path);
       void get().refreshGitStatus(project.path);
     }
+  },
+
+  openHome: (projectId) => {
+    const project = get().projects.find((p) => p.id === projectId);
+    if (!project) return;
+    set({ activeProjectId: projectId, activeThreadId: null });
+    void get().refreshResources(project.path);
+    void get().refreshGitStatus(project.path);
   },
 
   selectThread: async (threadId) => {
@@ -424,11 +415,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const updated = await window.kiroApi.archiveThread(threadId);
     if (!updated) return;
     const nextThreads = get().threads.map((t) => (t.id === threadId ? updated : t));
-    const activeRemaining = nextThreads.filter((t) => !t.archivedAt);
     const wasActive = get().activeThreadId === threadId;
     set({
       threads: nextThreads,
-      activeThreadId: wasActive ? activeRemaining[0]?.id || null : get().activeThreadId,
+      activeThreadId: wasActive ? null : get().activeThreadId,
     });
     void get().refreshStorageSummary();
     get().showToast('会话已归档（业务代码不受影响）');
@@ -448,19 +438,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     await window.kiroApi.deleteThread(threadId, removeWorktreeDir);
     const remaining = get().threads.filter((t) => t.id !== threadId);
     const currentWasDeleted = get().activeThreadId === threadId;
-    const next = currentWasDeleted ? remaining[0] || null : get().threads.find((t) => t.id === get().activeThreadId) || null;
     set((s) => {
       const nextTimelines = { ...s.timelines };
       delete nextTimelines[threadId];
       return {
         threads: remaining,
         timelines: nextTimelines,
-        activeThreadId: next?.id || null,
-        activeProjectId: next?.projectId || s.activeProjectId,
+        // Deleting the open thread returns to the project's home page instead of jumping into another thread
+        activeThreadId: currentWasDeleted ? null : s.activeThreadId,
       };
     });
-    if (next) {
-      await get().refreshGitStatus(next.cwd);
+    if (currentWasDeleted) {
+      await get().refreshGitStatus();
     }
   },
 

@@ -273,6 +273,7 @@ export interface KiroEnvironment {
   version: string | null;
   authenticated: boolean;
   accountSummary: string | null;
+  accountProvider?: string | null;
   acpSupported: boolean;
   error?: string;
 }

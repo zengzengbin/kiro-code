@@ -9,6 +9,7 @@ import {
   getDefaultClaude55Effort,
   isAllowedClaude55Model,
   listKiroModels,
+  parseWhoamiOutput,
 } from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
 
@@ -200,5 +201,15 @@ describe('Claude 5.5 reasoning effort metadata', () => {
       expect(m.effortLevels).toEqual(CLAUDE_55_EFFORT_LEVELS);
       expect(m.defaultEffortLevel).toBe(getDefaultClaude55Effort(m.id));
     }
+  });
+});
+
+describe('parseWhoamiOutput', () => {
+  it('extracts login email and provider from kiro-cli whoami plain output', () => {
+    expect(parseWhoamiOutput('Logged in with Google\r\nEmail: someone@example.com\r\n')).toEqual({
+      email: 'someone@example.com',
+      provider: 'Google',
+    });
+    expect(parseWhoamiOutput('Logged in with Builder ID')).toEqual({ email: null, provider: 'Builder ID' });
   });
 });

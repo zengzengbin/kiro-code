@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from 'electron';
 import type { AppSettings, BonusCreditPool, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
@@ -28,7 +28,6 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let billingWindow: BrowserWindow | null = null;
 let isQuitting = false;
-let shownTrayHint = false;
 let store: AppStore;
 let acpManager: AcpSessionManager;
 let terminalManager: TerminalManager;
@@ -351,11 +350,18 @@ function sendToRenderer(channel: string, payload: unknown): void {
 
 function createWindow(): void {
   const iconPath = getAppIconPath();
+  // Open at a moderate size relative to the work area (never full-screen on small/high-DPI laptops)
+  const { width: workW, height: workH } = screen.getPrimaryDisplay().workAreaSize;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+  const winW = Math.min(clamp(Math.round(workW * 0.72), 1000, 1360), workW);
+  const winH = Math.min(clamp(Math.round(workH * 0.8), 660, 860), workH);
   mainWindow = new BrowserWindow({
-    width: 1420,
-    height: 900,
-    minWidth: 980,
-    minHeight: 640,
+    width: winW,
+    height: winH,
+    center: true,
+    show: false,
+    minWidth: Math.min(900, workW),
+    minHeight: Math.min(600, workH),
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#f7f7f8',
@@ -367,6 +373,8 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show());
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -380,18 +388,11 @@ function createWindow(): void {
     return { action: 'deny' };
   });
 
-  // Clicking top-right Close hides to system tray instead of exiting; real quit is from Tray menu
+  // Clicking top-right Close silently hides to system tray; real quit is from Tray menu
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
       mainWindow?.hide();
-      if (!shownTrayHint && tray && process.platform === 'win32') {
-        shownTrayHint = true;
-        tray.displayBalloon({
-          title: 'Kiro Code 已最小化到托盘',
-          content: '程序继续在后台运行，点击托盘图标可恢复窗口，右键托盘图标选择“退出 Kiro Code”彻底退出。',
-        });
-      }
     }
   });
 

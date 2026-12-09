@@ -396,7 +396,6 @@ export const ThreadView: React.FC = () => {
     skills,
     kiroEnv,
     addProjectViaPicker,
-    createThread,
     sendPrompt,
     resolvePermission,
     injectComposerText,
@@ -404,7 +403,9 @@ export const ThreadView: React.FC = () => {
     setLoginModalOpen,
   } = useAppStore();
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Follow streaming output only while the user is at the bottom; scrolling up to read history pauses it
+  const stickToBottomRef = useRef(true);
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
   const activeProject = projects.find((p) => p.id === (activeThread?.projectId || activeProjectId)) || null;
   const items = activeThread ? timelines[activeThread.id] || [] : [];
@@ -415,8 +416,19 @@ export const ThreadView: React.FC = () => {
   };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [items.length, items[items.length - 1], permissions.length]);
+    stickToBottomRef.current = true;
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [activeThreadId, items.length, items[items.length - 1], permissions.length]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   const loginBanner =
     kiroEnv?.installed && !kiroEnv?.authenticated ? (
@@ -472,23 +484,26 @@ export const ThreadView: React.FC = () => {
   }
 
   if (!activeThread) {
+    // Home page: pick a project context, type below to start a new thread
     return (
-      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-        <p className="text-sm font-medium text-[var(--text-primary)]">{activeProject.name}</p>
+      <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-8 text-center">
+        {loginBanner && <div className="mb-6 w-full max-w-2xl text-left">{loginBanner}</div>}
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-sm font-bold text-[var(--text-primary)]">
+          K
+        </div>
+        <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+          今天想在 {activeProject.name} 里完成什么？
+        </h2>
         <p className="mt-1 text-xs text-[var(--text-muted)]">{activeProject.path}</p>
-        <button
-          type="button"
-          onClick={() => void createThread(activeProject.id, 'local')}
-          className="mt-4 rounded-xl bg-[var(--accent-bg)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)]"
-        >
-          新建会话
-        </button>
+        <p className="mt-3 text-xs text-[var(--text-secondary)]">
+          在下方输入即自动新建会话，或从左侧选择历史会话继续
+        </p>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-5 py-4">
+    <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-5 py-4">
       {loginBanner}
       {items.length === 0 ? (
         <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
@@ -580,7 +595,6 @@ export const ThreadView: React.FC = () => {
               </div>
             )}
 
-          <div ref={bottomRef} />
         </div>
       )}
     </div>

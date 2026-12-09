@@ -35,7 +35,8 @@
    - Node 24 / npm 11 默认拦截未声明的 postinstall 脚本，已在 `package.json` 声明 `allowScripts` 并配合 `npmmirror` 镜像加速 Electron 二进制下载。
 5. **桌面级驻留与官方余额同步**：
    - 启动通过 `app.requestSingleInstanceLock()` 强制单实例，重复双击自动唤起已有窗口。
-   - 右上角关闭按钮默认 `hide()` 最小化至 Windows 系统托盘，仅托盘右键「退出 Kiro Code」真正退出。
+   - 右上角关闭按钮默认 `hide()` 静默最小化至 Windows 系统托盘（不弹通知），仅托盘右键「退出 Kiro Code」真正退出。
+   - 主窗口按主屏工作区约 72%×80% 居中打开（1000–1360 × 660–860 区间），`ready-to-show` 后再显示避免白屏闪烁。
    - 模型列表按用户约定仅保留 Claude 5.5 系列（`opus`/`sonnet`/`haiku`）；额度同步通过持久化 `persist:kiro-billing` 窗口抓取 `app.kiro.dev` 基础套餐与 Bonus Credits 赠送包，并与 ACP 每轮消耗联动扣减。
 6. **低耗三方模型会话自动命名（仿 `agy-title`）**：
    - 独立后台进程在空临时目录启动 `kiro-cli acp --workspace-trust untrusted`，优先使用最低倍率三方模型 `qwen3-coder-next`（0.05x）并降级至 `claude-haiku-5.5`（0.06x），强制 `effortLevel: low`，不污染主会话上下文。
