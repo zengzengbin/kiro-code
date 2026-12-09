@@ -31,6 +31,7 @@ export interface KiroDesktopApi {
   // Bootstrap & Settings
   getInitialState: () => Promise<PersistedState>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  testDesktopNotification: () => Promise<boolean>;
 
   // Kiro CLI environment & resources
   inspectKiroEnv: (customPath?: string) => Promise<KiroEnvironment>;
@@ -123,6 +124,7 @@ export interface KiroDesktopApi {
   onTerminalEvent: (handler: (event: TerminalEvent) => void) => () => void;
   onLoginEvent: (handler: (event: KiroLoginEvent) => void) => () => void;
   onOpenUsageModal: (handler: () => void) => () => void;
+  onFocusThread: (handler: (threadId: string) => void) => () => void;
   onUsageSynced: (handler: (summary: UsageSummary) => void) => () => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
 }
@@ -130,6 +132,7 @@ export interface KiroDesktopApi {
 const api: KiroDesktopApi = {
   getInitialState: () => ipcRenderer.invoke('app:getInitialState'),
   updateSettings: (patch) => ipcRenderer.invoke('app:updateSettings', patch),
+  testDesktopNotification: () => ipcRenderer.invoke('app:testNotification'),
 
   inspectKiroEnv: (customPath) => ipcRenderer.invoke('kiro:inspectEnv', customPath),
   listKiroModels: (customPath) => ipcRenderer.invoke('kiro:listModels', customPath),
@@ -207,6 +210,11 @@ const api: KiroDesktopApi = {
     const listener = () => handler();
     ipcRenderer.on('app:openUsageModal', listener);
     return () => ipcRenderer.removeListener('app:openUsageModal', listener);
+  },
+  onFocusThread: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, threadId: string) => handler(threadId);
+    ipcRenderer.on('app:focusThread', listener);
+    return () => ipcRenderer.removeListener('app:focusThread', listener);
   },
   onUsageSynced: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: UsageSummary) => handler(payload);

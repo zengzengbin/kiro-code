@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultPermissionMode: 'ask',
   fontSize: 14,
   autoRefreshDiff: true,
+  desktopNotifications: true,
   autoArchiveDays: 14,
   autoCleanLogsDays: 14,
   quotaPlan: {

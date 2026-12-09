@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell, Tray } from 'electron';
-import type { AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, screen, session, shell, Tray } from 'electron';
+import type { AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, PermissionRequest, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
   createWorktree,
@@ -33,6 +33,12 @@ let store: AppStore;
 let acpManager: AcpSessionManager;
 let terminalManager: TerminalManager;
 let activeLoginProc: ChildProcess | null = null;
+const activeNotifications = new Set<Notification>();
+
+// Required on Windows so native bottom-right Toast notifications display under "Kiro Code" instead of being dropped
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.kirocode.gui');
+}
 
 // Register privileged custom protocol for safely serving saved image attachments
 protocol.registerSchemesAsPrivileged([
@@ -362,6 +368,55 @@ function sendToRenderer(channel: string, payload: unknown): void {
   }
 }
 
+function isMainWindowInBackground(): boolean {
+  return !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || !mainWindow.isFocused();
+}
+
+function showDesktopNotification(options: { title: string; body: string; threadId?: string }): boolean {
+  if (!Notification.isSupported()) return false;
+  try {
+    const iconPath = getAppIconPath();
+    const n = new Notification({
+      title: options.title,
+      body: options.body,
+      ...(iconPath ? { icon: iconPath } : {}),
+    });
+    activeNotifications.add(n);
+    n.on('click', () => {
+      showAndFocusMainWindow();
+      if (options.threadId) {
+        sendToRenderer('app:focusThread', options.threadId);
+      }
+    });
+    n.on('close', () => {
+      activeNotifications.delete(n);
+    });
+    n.show();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function summarizeAssistantForNotification(threadId: string): { isQuestion: boolean; snippet: string } {
+  const items = store?.getTimeline(threadId) || [];
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    if (item.kind === 'assistant' && item.text.trim()) {
+      const cleaned = item.text
+        .replace(/```[\s\S]*?```/g, '[代码块]')
+        .replace(/[#>*_`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tail = cleaned.slice(-60);
+      const isQuestion = /[？?]\s*$/.test(cleaned) || /(请确认|请选择|是否需要|要不要|你希望|请告诉我|哪个方案)/.test(tail);
+      const snippet = cleaned.length > 84 ? `${cleaned.slice(0, 84)}…` : cleaned;
+      return { isQuestion, snippet };
+    }
+  }
+  return { isQuestion: false, snippet: '点击查看详细回复' };
+}
+
 interface WindowState {
   x: number;
   y: number;
@@ -516,6 +571,12 @@ async function createProjectFromPath(folderPath: string): Promise<Project> {
 function registerIpcHandlers(): void {
   ipcMain.handle('app:getInitialState', () => store.getState());
   ipcMain.handle('app:updateSettings', (_e, patch: Partial<AppSettings>) => store.updateSettings(patch));
+  ipcMain.handle('app:testNotification', () =>
+    showDesktopNotification({
+      title: 'Kiro Code 桌面通知已就绪',
+      body: '当后台任务完成、Kiro 提问或需要审批时，将在屏幕右下角提醒你。',
+    })
+  );
 
   ipcMain.handle('kiro:inspectEnv', (_e, customPath?: string) =>
     inspectKiroEnvironment(customPath ?? store.getSettings().kiroBinaryPath)
@@ -911,14 +972,49 @@ if (gotSingleInstanceLock) {
     store.runAutoArchive(store.getSettings().autoArchiveDays);
     acpManager = new AcpSessionManager(store, (ev) => {
       sendToRenderer('acp:event', ev);
-      // Quietly flash the taskbar (no popup) when a turn ends or Kiro waits for approval while unfocused
+      const inBackground = isMainWindowInBackground();
+      if (!inBackground) return;
+
+      // Flash taskbar subtly when unfocused
       if (
-        (ev.type === 'turn_complete' || ev.type === 'permission_request') &&
+        (ev.type === 'turn_complete' || ev.type === 'permission_request' || ev.type === 'error') &&
         mainWindow &&
-        !mainWindow.isDestroyed() &&
-        !mainWindow.isFocused()
+        !mainWindow.isDestroyed()
       ) {
         mainWindow.flashFrame(true);
+      }
+
+      // Windows bottom-right native desktop toast notifications (when enabled, default true)
+      if (store.getSettings().desktopNotifications === false) return;
+      const threadTitle = store.getThread(ev.threadId)?.title || '当前会话';
+
+      if (ev.type === 'permission_request') {
+        const req = ev.payload as PermissionRequest | undefined;
+        const actionTitle = req?.title?.trim() || '需要你的审批确认';
+        showDesktopNotification({
+          title: 'Kiro 需要你的确认',
+          body: `「${threadTitle}」${actionTitle}`,
+          threadId: ev.threadId,
+        });
+      } else if (ev.type === 'turn_complete') {
+        const { isQuestion, snippet } = summarizeAssistantForNotification(ev.threadId);
+        showDesktopNotification({
+          title: isQuestion ? 'Kiro 有问题需要你回复' : 'Kiro 任务已完成',
+          body: `「${threadTitle}」${snippet}`,
+          threadId: ev.threadId,
+        });
+      } else if (ev.type === 'error') {
+        const msg =
+          typeof ev.payload === 'string'
+            ? ev.payload
+            : typeof (ev.payload as { message?: string } | undefined)?.message === 'string'
+              ? (ev.payload as { message: string }).message
+              : '执行出现异常，请点击查看';
+        showDesktopNotification({
+          title: 'Kiro 执行遇到错误',
+          body: `「${threadTitle}」${msg.slice(0, 84)}`,
+          threadId: ev.threadId,
+        });
       }
     });
     terminalManager = new TerminalManager((ev) => sendToRenderer('term:event', ev));

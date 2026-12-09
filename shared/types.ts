@@ -363,6 +363,8 @@ export interface AppSettings {
   defaultPermissionMode: PermissionMode;
   fontSize: number;
   autoRefreshDiff: boolean;
+  /** Show Windows desktop toast notifications when a background task finishes or needs input/approval */
+  desktopNotifications?: boolean;
   autoArchiveDays: 0 | 7 | 14 | 30;
   autoCleanLogsDays: 0 | 7 | 14 | 30;
   quotaPlan: QuotaPlanSettings;

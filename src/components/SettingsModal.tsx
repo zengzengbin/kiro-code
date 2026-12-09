@@ -181,6 +181,31 @@ export const SettingsModal: React.FC = () => {
             </div>
           </section>
 
+          {/* Desktop Toast Notifications */}
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/50 px-3.5 py-3">
+            <label className="flex cursor-pointer items-center gap-2.5">
+              <input
+                type="checkbox"
+                checked={settings.desktopNotifications !== false}
+                onChange={(e) => void updateSettings({ desktopNotifications: e.target.checked })}
+                className="h-4 w-4 accent-[var(--accent-tint)]"
+              />
+              <div>
+                <div className="font-medium text-[var(--text-primary)]">系统右下角桌面通知</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  窗口在后台时，任务完成、Kiro 提问或需要审批均自动弹窗提醒，点击直达对应会话
+                </div>
+              </div>
+            </label>
+            <button
+              type="button"
+              onClick={() => void window.kiroApi.testDesktopNotification()}
+              className="apple-press rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              测试通知
+            </button>
+          </section>
+
           {/* Discovered Kiro Skills & Agents */}
           <section className="space-y-2.5">
             <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">

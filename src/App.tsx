@@ -198,12 +198,16 @@ export const App: React.FC = () => {
     const offOpenUsage = window.kiroApi.onOpenUsageModal(() => {
       setUsageModalOpen(true);
     });
+    const offFocusThread = window.kiroApi.onFocusThread((threadId) => {
+      void useAppStore.getState().selectThread(threadId);
+    });
     const offUsageSynced = window.kiroApi.onUsageSynced(() => {
       void refreshUsageSummary();
     });
     return () => {
       offThread();
       offOpenUsage();
+      offFocusThread();
       offUsageSynced();
     };
   }, [bootstrap, handleStreamEvent, setUsageModalOpen, refreshUsageSummary]);
