@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
+import { extractClipboardImageFiles } from '@/components/Composer';
 import { TitleBar } from '@/components/TitleBar';
 import { useAppStore } from '@/store/useAppStore';
 
@@ -98,5 +99,24 @@ describe('TitleBar Apple layout & frameless window drag invariants', () => {
     });
     const html = renderToStaticMarkup(React.createElement(TitleBar));
     expect(html).toContain('登录 Kiro');
+  });
+
+  it('extractClipboardImageFiles returns one image even when Chromium populates both files and items', () => {
+    const fileFromFiles = { name: 'image.png', size: 1234, type: 'image/png', lastModified: 1000 } as File;
+    const fileFromItems = { name: 'image.png', size: 1234, type: 'image/png', lastModified: 1005 } as File;
+    const dualClipboard = {
+      files: [fileFromFiles],
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => fileFromItems }],
+    } as unknown as DataTransfer;
+
+    const extracted = extractClipboardImageFiles(dualClipboard);
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]).toBe(fileFromFiles);
+
+    const itemsOnlyClipboard = {
+      files: [],
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => fileFromItems }],
+    } as unknown as DataTransfer;
+    expect(extractClipboardImageFiles(itemsOnlyClipboard)).toEqual([fileFromItems]);
   });
 });

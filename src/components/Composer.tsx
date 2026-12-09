@@ -33,33 +33,33 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function extractClipboardImageFiles(clipboardData: DataTransfer | null): File[] {
+export function extractClipboardImageFiles(clipboardData: DataTransfer | null): File[] {
   if (!clipboardData) return [];
-  const files: File[] = [];
-  const seen = new Set<string>();
-  const pushIfImage = (f: File | null) => {
-    if (!f) return;
-    const isImg = f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name);
-    if (!isImg) return;
-    const key = `${f.name}:${f.size}:${f.type}:${f.lastModified}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    files.push(f);
-  };
+  const isImageFile = (f: File | null): f is File =>
+    Boolean(f && (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)));
+
+  // Chromium exposes the exact same pasted screenshot in BOTH clipboardData.files and clipboardData.items
+  // with different File instances / lastModified timestamps. Read from ONE source only to avoid duplicates.
+  if (clipboardData.files && clipboardData.files.length > 0) {
+    const fromFiles: File[] = [];
+    for (let i = 0; i < clipboardData.files.length; i += 1) {
+      const f = clipboardData.files[i];
+      if (isImageFile(f)) fromFiles.push(f);
+    }
+    if (fromFiles.length > 0) return fromFiles;
+  }
+
+  const fromItems: File[] = [];
   if (clipboardData.items) {
     for (let i = 0; i < clipboardData.items.length; i += 1) {
       const item = clipboardData.items[i];
       if (item.kind === 'file' && item.type.startsWith('image/')) {
-        pushIfImage(item.getAsFile());
+        const f = item.getAsFile();
+        if (isImageFile(f)) fromItems.push(f);
       }
     }
   }
-  if (clipboardData.files) {
-    for (let i = 0; i < clipboardData.files.length; i += 1) {
-      pushIfImage(clipboardData.files[i]);
-    }
-  }
-  return files;
+  return fromItems;
 }
 
 async function readImageFilesToPending(
