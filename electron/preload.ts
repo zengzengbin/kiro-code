@@ -77,6 +77,7 @@ export interface KiroDesktopApi {
   switchModel: (threadId: string, modelId: string) => Promise<void>;
   switchEffort: (threadId: string, effortLevel: string) => Promise<void>;
   setThreadContextLimit: (threadId: string, limitTokens: number | null) => Promise<Thread | undefined>;
+  autoTitleThread: (threadId: string) => Promise<{ title?: string; modelId?: string }>;
   compactSession: (threadId: string) => Promise<boolean>;
   resolvePermission: (requestId: string, optionId: string | null) => Promise<void>;
 
@@ -153,6 +154,7 @@ const api: KiroDesktopApi = {
   switchEffort: (threadId, effortLevel) => ipcRenderer.invoke('acp:switchEffort', threadId, effortLevel),
   setThreadContextLimit: (threadId, limitTokens) =>
     ipcRenderer.invoke('acp:setThreadContextLimit', threadId, limitTokens),
+  autoTitleThread: (threadId) => ipcRenderer.invoke('acp:autoTitleThread', threadId),
   compactSession: (threadId) => ipcRenderer.invoke('acp:compactSession', threadId),
   resolvePermission: (requestId, optionId) => ipcRenderer.invoke('acp:resolvePermission', requestId, optionId),
 

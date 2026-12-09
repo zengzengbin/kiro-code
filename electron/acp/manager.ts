@@ -18,6 +18,7 @@ import type {
 import { findKiroBinary, isAllowedClaude55Model } from '../kiro/discovery';
 import type { AppStore } from '../storage/store';
 import { AcpProcessClient } from './client';
+import { isCompliantTitle, isMeaningfulForTitle, SessionTitleGenerator } from './titleGenerator';
 
 interface PendingPermission {
   request: PermissionRequest;
@@ -85,10 +86,15 @@ export class AcpSessionManager {
   private readonly runtimes = new Map<string, ThreadRuntime>();
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private readonly modelMaxWindowMap = new Map<string, number>();
+  private readonly titleGenerating = new Set<string>();
+  private readonly titleGenerator: SessionTitleGenerator;
 
   constructor(store: AppStore, emit: (event: ThreadStreamEvent) => void) {
     this.store = store;
     this.emit = emit;
+    this.titleGenerator = new SessionTitleGenerator(() =>
+      findKiroBinary(this.store.getSettings().kiroBinaryPath)
+    );
   }
 
   registerModelCatalog(models: KiroModelOption[]): void {
@@ -273,14 +279,20 @@ export class AcpSessionManager {
     const text = rawText.trim();
     if (!text) return { queued: false };
     const thread = this.store.getThread(threadId);
-    if (!thread) throw new Error('线程不存在');
+    if (!thread) throw new Error('会话不存在');
 
-    // Auto-title thread on first user message
+    // Immediate short placeholder on first message so sidebar isn't blank while background auto-title runs
+    const isDefaultTitle =
+      thread.title === '新会话' || thread.title === '新线程' || thread.title === 'New Thread';
     const timeline = this.store.getTimeline(threadId);
-    if (timeline.filter((i) => i.kind === 'user').length === 0 && (thread.title === '新线程' || thread.title === 'New Thread')) {
-      const cleanTitle = text.replace(/\s+/g, ' ').slice(0, 38);
-      this.store.updateThread(threadId, { title: cleanTitle });
+    if (timeline.filter((i) => i.kind === 'user').length === 0 && isDefaultTitle && !thread.titleLocked) {
+      const placeholder = text.replace(/\s+/g, ' ').slice(0, 24);
+      this.store.updateThread(threadId, { title: placeholder });
+      this.emit({ threadId, type: 'title_updated', payload: { title: placeholder, autoTitled: false } });
     }
+
+    // Trigger background semantic auto-naming (agy-title style, isolated 0.05x/0.06x model, effort=low)
+    this.maybeScheduleAutoTitle(threadId, text);
 
     const existing = this.runtimes.get(threadId);
     if (existing?.running) {
@@ -370,6 +382,87 @@ export class AcpSessionManager {
     const rt = this.runtimes.get(threadId);
     if (!rt?.client.isAlive) return false;
     return rt.client.compactSession();
+  }
+
+  private maybeScheduleAutoTitle(threadId: string, latestUserText: string): void {
+    const thread = this.store.getThread(threadId);
+    if (!thread) return;
+    if (thread.titleLocked) return;
+    if (thread.autoTitled && isCompliantTitle(thread.title)) return;
+    if (this.titleGenerating.has(threadId)) return;
+    if (!isMeaningfulForTitle(latestUserText)) return;
+
+    void this.generateAutoTitle(threadId, latestUserText, false);
+  }
+
+  async generateAutoTitle(
+    threadId: string,
+    seedText?: string,
+    force = false
+  ): Promise<{ title?: string; modelId?: string }> {
+    const thread = this.store.getThread(threadId);
+    if (!thread) return {};
+    if (!force && thread.titleLocked) return {};
+    if (this.titleGenerating.has(threadId)) return {};
+
+    const userMessages = this.store
+      .getTimeline(threadId)
+      .filter((i): i is Extract<TimelineItem, { kind: 'user' }> => i.kind === 'user')
+      .map((i) => i.text);
+
+    const contextSource = [
+      ...(seedText && !userMessages.includes(seedText) ? [...userMessages.slice(-2), seedText] : userMessages.slice(-3)),
+    ]
+      .join('\n')
+      .trim();
+
+    if (!contextSource) return {};
+
+    this.titleGenerating.add(threadId);
+    try {
+      const generated = await this.titleGenerator.generate(contextSource);
+      if (!generated?.title) return {};
+
+      // Re-check lock in case user manually renamed while generator was running
+      const latest = this.store.getThread(threadId);
+      if (!latest || (!force && latest.titleLocked)) return {};
+
+      this.store.updateThread(threadId, {
+        title: generated.title,
+        autoTitled: true,
+        ...(force ? { titleLocked: false } : {}),
+      });
+
+      if (generated.credits > 0) {
+        this.store.recordCreditUsage({
+          id: crypto.randomUUID(),
+          threadId,
+          threadTitle: generated.title,
+          modelId: `${generated.modelId} (自动命名)`,
+          credits: Number(generated.credits.toFixed(5)),
+          timestamp: Date.now(),
+        });
+        this.emit({
+          threadId,
+          type: 'credit_usage',
+          payload: {
+            turnCredits: generated.credits,
+            threadCredits: this.store.getThread(threadId)?.creditsUsed || generated.credits,
+            usageSummary: this.store.getUsageSummary(),
+          },
+        });
+      }
+
+      this.emit({
+        threadId,
+        type: 'title_updated',
+        payload: { title: generated.title, autoTitled: true, modelId: generated.modelId },
+      });
+
+      return { title: generated.title, modelId: generated.modelId };
+    } finally {
+      this.titleGenerating.delete(threadId);
+    }
   }
 
   setThreadContextLimit(threadId: string, limitTokens: number | null): Thread | undefined {
@@ -856,7 +949,7 @@ export class AcpSessionManager {
           const record = {
             id: crypto.randomUUID(),
             threadId,
-            threadTitle: thread?.title || '未命名线程',
+            threadTitle: thread?.title || '未命名会话',
             modelId: thread?.modelId || this.store.getSettings().defaultModel || 'auto',
             credits: Number(turnCredits.toFixed(5)),
             elapsedMs: typeof kiroMeta.elapsedTime === 'number' ? kiroMeta.elapsedTime : undefined,

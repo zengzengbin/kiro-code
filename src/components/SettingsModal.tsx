@@ -164,7 +164,7 @@ export const SettingsModal: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block font-medium text-[var(--text-primary)]">新建线程默认权限模式</label>
+              <label className="block font-medium text-[var(--text-primary)]">新建会话默认权限模式</label>
               <select
                 value={settings.defaultPermissionMode}
                 onChange={(e) =>

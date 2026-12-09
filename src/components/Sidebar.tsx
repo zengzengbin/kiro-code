@@ -58,6 +58,7 @@ export const Sidebar: React.FC = () => {
     createThread,
     selectThread,
     renameThread,
+    autoTitleThread,
     archiveThread,
     deleteThread,
     setStorageModalOpen,
@@ -115,12 +116,12 @@ export const Sidebar: React.FC = () => {
             className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] shadow-xs transition hover:opacity-90"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
-            <span>新建线程</span>
+            <span>新建会话</span>
           </button>
           <button
             type="button"
             onClick={() => void handleQuickNewThread('worktree')}
-            title="新建 Git Worktree 隔离线程"
+            title="新建 Git Worktree 隔离会话"
             className="flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <GitBranch className="h-3.5 w-3.5" />
@@ -134,7 +135,7 @@ export const Sidebar: React.FC = () => {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索项目或线程..."
+            placeholder="搜索项目或会话..."
             className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
           />
         </div>
@@ -185,7 +186,7 @@ export const Sidebar: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void createThread(project.id, 'local')}
-                      title="在此项目新建线程"
+                      title="在此项目新建会话"
                       className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                     >
                       <Plus className="h-3 w-3" />
@@ -200,7 +201,7 @@ export const Sidebar: React.FC = () => {
                             showToast(err instanceof Error ? err.message : String(err), 'error');
                           }
                         }}
-                        title="新建 Worktree 隔离线程"
+                        title="新建 Worktree 隔离会话"
                         className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                       >
                         <GitBranch className="h-3 w-3" />
@@ -221,7 +222,7 @@ export const Sidebar: React.FC = () => {
                 {!isCollapsed && (
                   <div className="space-y-0.5 pl-2">
                     {projectThreads.length === 0 ? (
-                      <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">暂无线程</div>
+                      <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">暂无会话</div>
                     ) : (
                       projectThreads.map((thread) => {
                         const isActive = thread.id === activeThreadId;
@@ -270,6 +271,17 @@ export const Sidebar: React.FC = () => {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    void autoTitleThread(thread.id);
+                                  }}
+                                  title="用低耗模型智能重命名"
+                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                >
+                                  <Sparkles className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setEditingThreadId(thread.id);
                                     setEditingTitle(thread.title);
                                   }}
@@ -284,7 +296,7 @@ export const Sidebar: React.FC = () => {
                                     e.stopPropagation();
                                     void archiveThread(thread.id);
                                   }}
-                                  title="归档此线程"
+                                  title="归档此会话"
                                   className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                 >
                                   <Archive className="h-3 w-3" />
@@ -295,7 +307,7 @@ export const Sidebar: React.FC = () => {
                                     e.stopPropagation();
                                     void deleteThread(thread.id, thread.mode === 'worktree');
                                   }}
-                                  title={thread.mode === 'worktree' ? '删除线程并清理 Worktree' : '删除线程'}
+                                  title={thread.mode === 'worktree' ? '删除会话并清理 Worktree' : '删除会话'}
                                   className="rounded p-0.5 text-[var(--text-muted)] hover:text-rose-500"
                                 >
                                   <Trash2 className="h-3 w-3" />

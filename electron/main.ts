@@ -446,7 +446,7 @@ function registerIpcHandlers(): void {
       const thread: Thread = {
         id: crypto.randomUUID(),
         projectId: project.id,
-        title: input.title?.trim() || '新线程',
+        title: input.title?.trim() || '新会话',
         cwd,
         mode: input.mode,
         worktreeBranch,
@@ -517,6 +517,9 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('acp:setThreadContextLimit', (_e, threadId: string, limitTokens: number | null) =>
     acpManager.setThreadContextLimit(threadId, limitTokens)
+  );
+  ipcMain.handle('acp:autoTitleThread', (_e, threadId: string) =>
+    acpManager.generateAutoTitle(threadId, undefined, true)
   );
   ipcMain.handle('acp:compactSession', (_e, threadId: string) =>
     acpManager.compactSession(threadId)

@@ -31,6 +31,10 @@ export interface Thread {
   createdAt: number;
   updatedAt: number;
   archivedAt?: number;
+  /** True once the user manually renamed this session so auto-naming won't overwrite it */
+  titleLocked?: boolean;
+  /** True once semantic auto-naming has produced a compliant title */
+  autoTitled?: boolean;
   acpSessionId?: string;
   creditsUsed?: number;
   lastError?: string;
@@ -332,6 +336,7 @@ export interface ThreadStreamEvent {
   threadId: string;
   type:
     | 'status'
+    | 'title_updated'
     | 'timeline_upsert'
     | 'timeline_append_text'
     | 'timeline_append_thinking'

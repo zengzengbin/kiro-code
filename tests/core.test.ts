@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { isCompliantTitle, isMeaningfulForTitle, sanitizeGeneratedTitle } from '../electron/acp/titleGenerator';
 import { discoverKiroResources, isAllowedClaude55Model } from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
 
@@ -168,5 +169,18 @@ describe('AppStore credit ledger and auto-archive/purge maintenance', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('agy-title style session auto-naming helpers', () => {
+  it('filters greetings and sanitizes generated titles into strict emoji 对象｜目标 format', () => {
+    expect(isMeaningfulForTitle('你好')).toBe(false);
+    expect(isMeaningfulForTitle('hi!')).toBe(false);
+    expect(isMeaningfulForTitle('帮我排查系统托盘最小化失效的问题')).toBe(true);
+
+    expect(sanitizeGeneratedTitle('「🐛 Electron托盘 | 修复最小化」')).toBe('🐛 Electron托盘｜修复最小化');
+    expect(sanitizeGeneratedTitle('标题：🛠️Kiro CLI | 适配自动命名')).toBe('🛠️ Kiro CLI｜适配自动命名');
+    expect(isCompliantTitle('🐛 Electron托盘｜修复最小化')).toBe(true);
+    expect(isCompliantTitle('普通无分隔符标题')).toBe(false);
   });
 });

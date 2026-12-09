@@ -296,7 +296,7 @@ export const DiffPanel: React.FC = () => {
                   type="button"
                   disabled={!reviewComment.trim()}
                   onClick={handleSendReviewNote}
-                  title="发送审查意见到当前线程"
+                  title="发送审查意见到当前会话"
                   className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 text-xs font-medium text-[var(--accent-fg)] disabled:opacity-35"
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" />

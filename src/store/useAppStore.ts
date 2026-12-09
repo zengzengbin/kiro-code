@@ -81,6 +81,7 @@ interface AppStoreState {
   selectThread: (threadId: string) => Promise<void>;
   createThread: (projectId: string, mode?: ThreadMode, title?: string) => Promise<Thread>;
   renameThread: (threadId: string, title: string) => Promise<void>;
+  autoTitleThread: (threadId: string) => Promise<void>;
   archiveThread: (threadId: string) => Promise<void>;
   restoreThread: (threadId: string) => Promise<void>;
   deleteThread: (threadId: string, removeWorktreeDir?: boolean) => Promise<void>;
@@ -399,11 +400,24 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   renameThread: async (threadId, title) => {
-    const updated = await window.kiroApi.updateThread(threadId, { title: title.trim() || '新线程' });
+    const updated = await window.kiroApi.updateThread(threadId, {
+      title: title.trim() || '新会话',
+      titleLocked: true,
+    });
     if (!updated) return;
     set((s) => ({
       threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
     }));
+  },
+
+  autoTitleThread: async (threadId) => {
+    get().showToast('正在用低耗模型智能命名...');
+    const res = await window.kiroApi.autoTitleThread(threadId);
+    if (res?.title) {
+      get().showToast(`已自动命名：${res.title}`);
+    } else {
+      get().showToast('暂无足够对话内容可供命名', 'error');
+    }
   },
 
   archiveThread: async (threadId) => {
@@ -417,7 +431,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       activeThreadId: wasActive ? activeRemaining[0]?.id || null : get().activeThreadId,
     });
     void get().refreshStorageSummary();
-    get().showToast('线程已归档（业务代码不受影响）');
+    get().showToast('会话已归档（业务代码不受影响）');
   },
 
   restoreThread: async (threadId) => {
@@ -427,7 +441,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
     }));
     void get().refreshStorageSummary();
-    get().showToast(`已恢复线程：${updated.title}`);
+    get().showToast(`已恢复会话：${updated.title}`);
   },
 
   deleteThread: async (threadId, removeWorktreeDir = false) => {
@@ -497,7 +511,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const label = updated.contextLimitTokens
         ? `${Math.round(updated.contextLimitTokens / 1000)}K`
         : '模型默认上限';
-      get().showToast(`已设置当前线程上下文上限：${label}（达 95% 自动压缩）`);
+      get().showToast(`已设置当前会话上下文上限：${label}（达 95% 自动压缩）`);
     }
   },
 
@@ -506,7 +520,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (ok) {
       get().showToast('已触发 Kiro 上下文压缩');
     } else {
-      get().showToast('当前线程尚未启动 ACP 会话或暂无需压缩', 'error');
+      get().showToast('当前会话尚未启动 ACP 或暂无需压缩', 'error');
     }
   },
 
@@ -543,7 +557,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     // Handle GUI built-in slash commands locally
     if (trimmed === '/clear') {
       await get().resetSession(threadId);
-      get().showToast('已重置当前线程会话');
+      get().showToast('已重置当前会话');
       return;
     }
     if (trimmed === '/diff') {
@@ -575,11 +589,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return;
     }
 
-    // Optimistically update auto-title in UI if first message
+    // Optimistically update short placeholder title in UI if first message (background low-cost model will refine it)
     const thread = get().threads.find((t) => t.id === threadId);
     const items = get().timelines[threadId] || [];
-    if (thread && items.filter((i) => i.kind === 'user').length === 0 && thread.title === '新线程') {
-      const autoTitle = trimmed.replace(/\s+/g, ' ').slice(0, 38);
+    if (
+      thread &&
+      items.filter((i) => i.kind === 'user').length === 0 &&
+      (thread.title === '新会话' || thread.title === '新线程') &&
+      !thread.titleLocked
+    ) {
+      const autoTitle = trimmed.replace(/\s+/g, ' ').slice(0, 24);
       set((s) => ({
         threads: s.threads.map((t) => (t.id === threadId ? { ...t, title: autoTitle } : t)),
       }));
@@ -665,6 +684,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set((s) => ({
         threads: s.threads.map((t) =>
           t.id === threadId ? { ...t, status: p.status, lastError: p.lastError, updatedAt: Date.now() } : t
+        ),
+      }));
+      return;
+    }
+
+    if (type === 'title_updated') {
+      const p = payload as { title: string; autoTitled?: boolean };
+      set((s) => ({
+        threads: s.threads.map((t) =>
+          t.id === threadId
+            ? { ...t, title: p.title, ...(p.autoTitled !== undefined ? { autoTitled: p.autoTitled } : {}) }
+            : t
         ),
       }));
       return;

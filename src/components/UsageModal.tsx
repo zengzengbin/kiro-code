@@ -395,7 +395,7 @@ export const UsageModal: React.FC = () => {
           {/* 4 Metric Cards */}
           <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
-              <div className="text-[11px] text-[var(--text-muted)]">当前线程消耗</div>
+              <div className="text-[11px] text-[var(--text-muted)]">当前会话消耗</div>
               <div className="mt-1 font-mono text-base font-bold text-[var(--text-primary)]">
                 {fmtCredits(activeThread?.creditsUsed || 0)}
               </div>

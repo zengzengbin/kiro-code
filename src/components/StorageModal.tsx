@@ -54,7 +54,7 @@ export const StorageModal: React.FC = () => {
     setBusy(true);
     const count = await runAutoArchiveNow(settings.autoArchiveDays || 7);
     setBusy(false);
-    showToast(count > 0 ? `本次共归档 ${count} 条过期线程` : '暂无达到归档天数的活跃线程');
+    showToast(count > 0 ? `本次共归档 ${count} 条过期会话` : '暂无达到归档天数的活跃会话');
   };
 
   const handleCleanNow = async () => {
@@ -94,7 +94,7 @@ export const StorageModal: React.FC = () => {
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">自动归档与磁盘空间清理</h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                定期归档沉睡线程并释放对话缓存与日志磁盘占用
+                定期归档沉睡会话并释放对话缓存与日志磁盘占用
               </p>
             </div>
           </div>
@@ -133,7 +133,7 @@ export const StorageModal: React.FC = () => {
               <div>
                 <div className="font-semibold text-[var(--text-primary)]">自动归档周期</div>
                 <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                  超过指定天数无新对话的空闲线程将自动移入归档区（启动与后台定时巡检）
+                  超过指定天数无新对话的空闲会话将自动移入归档区（启动与后台定时巡检）
                 </div>
               </div>
               <button
@@ -263,11 +263,11 @@ export const StorageModal: React.FC = () => {
           {/* Archived Threads List */}
           <section className="space-y-2">
             <div className="font-semibold text-[var(--text-primary)]">
-              已归档线程（{archivedThreads.length}）
+              已归档会话（{archivedThreads.length}）
             </div>
             {archivedThreads.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--border-color)] p-3 text-center text-[11.5px] text-[var(--text-muted)]">
-                暂无已归档线程。可在左侧线程栏悬停点击归档图标，或等待自动归档巡检。
+                暂无已归档会话。可在左侧会话栏悬停点击归档图标，或等待自动归档巡检。
               </div>
             ) : (
               <div className="max-h-48 overflow-y-auto rounded-xl border border-[var(--border-color)] divide-y divide-[var(--border-color)]">

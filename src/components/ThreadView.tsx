@@ -382,7 +382,7 @@ export const ThreadView: React.FC = () => {
           欢迎使用 Kiro Code
         </h1>
         <p className="mt-2 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
-          基于 Kiro CLI 原生 ACP 协议打造的 Codex 风格桌面工作台。支持多线程并行、Git Worktree 隔离、实时 Diff 审查与 <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono">/技能名</code> 快捷调用。
+          基于 Kiro CLI 原生 ACP 协议打造的 Codex 风格桌面工作台。支持多会话并行、Git Worktree 隔离、实时 Diff 审查与 <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono">/技能名</code> 快捷调用。
         </p>
         <button
           type="button"
@@ -406,7 +406,7 @@ export const ThreadView: React.FC = () => {
           onClick={() => void createThread(activeProject.id, 'local')}
           className="mt-4 rounded-xl bg-[var(--accent-bg)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)]"
         >
-          新建线程
+          新建会话
         </button>
       </div>
     );

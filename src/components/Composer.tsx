@@ -618,7 +618,7 @@ export const Composer: React.FC = () => {
                   if (!contextPopoverOpen) updateCtxPopoverPos();
                   setContextPopoverOpen((v) => !v);
                 }}
-                title="查看当前线程上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
+                title="查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
                 className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-2 text-[11px] font-mono text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ContextRing pct={ctxPct} />
@@ -785,7 +785,7 @@ export const Composer: React.FC = () => {
 
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-color)] pt-2.5">
                     <span className="text-[10.5px] text-[var(--text-muted)]">
-                      本线程已耗 <span className="font-mono font-medium text-[var(--text-primary)]">{(activeThread.creditsUsed || 0).toFixed(3)}</span> 积分
+                      本会话已耗 <span className="font-mono font-medium text-[var(--text-primary)]">{(activeThread.creditsUsed || 0).toFixed(3)}</span> 积分
                     </span>
                     <button
                       type="button"
