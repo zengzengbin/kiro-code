@@ -113,7 +113,8 @@ export interface KiroDesktopApi {
 
   // Window controls
   windowMinimize: () => Promise<void>;
-  windowMaximizeToggle: () => Promise<void>;
+  windowMaximizeToggle: () => Promise<boolean>;
+  windowIsMaximized: () => Promise<boolean>;
   windowClose: () => Promise<void>;
 
   // Event Subscriptions
@@ -122,6 +123,7 @@ export interface KiroDesktopApi {
   onLoginEvent: (handler: (event: KiroLoginEvent) => void) => () => void;
   onOpenUsageModal: (handler: () => void) => () => void;
   onUsageSynced: (handler: (summary: UsageSummary) => void) => () => void;
+  onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
 }
 
 const api: KiroDesktopApi = {
@@ -182,6 +184,7 @@ const api: KiroDesktopApi = {
 
   windowMinimize: () => ipcRenderer.invoke('win:minimize'),
   windowMaximizeToggle: () => ipcRenderer.invoke('win:maximizeToggle'),
+  windowIsMaximized: () => ipcRenderer.invoke('win:isMaximized'),
   windowClose: () => ipcRenderer.invoke('win:close'),
 
   onThreadEvent: (handler) => {
@@ -208,6 +211,11 @@ const api: KiroDesktopApi = {
     const listener = (_event: Electron.IpcRendererEvent, payload: UsageSummary) => handler(payload);
     ipcRenderer.on('usage:synced', listener);
     return () => ipcRenderer.removeListener('usage:synced', listener);
+  },
+  onWindowMaximizedChange: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => handler(maximized);
+    ipcRenderer.on('win:maximized', listener);
+    return () => ipcRenderer.removeListener('win:maximized', listener);
   },
 };
 

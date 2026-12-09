@@ -29,7 +29,7 @@ function formatRelativeTime(ts: number): string {
 
 function StatusDot({ status }: { status: Thread['status'] }) {
   if (status === 'running') {
-    return <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-500" title="运行中" />;
+    return <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--accent-tint)]" title="运行中" />;
   }
   if (status === 'waiting-approval') {
     return (
@@ -54,6 +54,8 @@ export const Sidebar: React.FC = () => {
     skills,
     settings,
     kiroEnv,
+    usageSummary,
+    setSettingsOpen,
     setLoginModalOpen,
     setUsageModalOpen,
     addProjectViaPicker,
@@ -95,7 +97,6 @@ export const Sidebar: React.FC = () => {
       await addProjectViaPicker();
       return;
     }
-    // Local thread: go to home page, the thread is created on first send (no empty "新会话" piling up)
     if (mode === 'local') {
       openHome(pid);
       return;
@@ -115,14 +116,14 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--border-color)] bg-[var(--bg-sidebar)] select-none">
+    <aside className="flex h-full w-full flex-col border-r border-[var(--border-color)] bg-[var(--bg-sidebar)] select-none">
       {/* Top Action Bar */}
-      <div className="p-2.5 pb-2 space-y-2">
+      <div className="space-y-2.5 px-3 pt-3 pb-2">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => void handleQuickNewThread('local')}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-bg)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)] shadow-xs transition hover:opacity-90"
+            className="apple-press flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-bg)] px-3 text-xs font-medium text-[var(--accent-fg)] shadow-2xs hover:opacity-92"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
             <span>新建会话</span>
@@ -131,40 +132,48 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={() => void handleQuickNewThread('worktree')}
             title="新建 Git Worktree 隔离会话"
-            className="flex h-[30px] w-[30px] items-center justify-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="apple-press flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <GitBranch className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => void addProjectViaPicker()}
+            title="添加本地项目目录"
+            className="apple-press flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        {/* Search */}
+        {/* Spotlight-style Soft Search Field */}
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索项目或会话..."
-            className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+            placeholder="搜索项目或会话…"
+            className="w-full rounded-xl border border-transparent bg-[var(--bg-hover)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--text-primary)] transition placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:bg-[var(--bg-surface)] focus:outline-none"
           />
         </div>
       </div>
 
       {/* Projects & Threads Tree */}
-      <div className="flex-1 overflow-y-auto px-2 py-1 space-y-2">
+      <div className="flex-1 space-y-3 overflow-y-auto px-2.5 py-1.5">
         {projects.length === 0 ? (
           <div className="mt-8 px-3 text-center">
-            <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+            <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-muted)] shadow-2xs">
               <FolderOpen className="h-5 w-5" />
             </div>
             <p className="text-xs font-medium text-[var(--text-primary)]">还没有工作区项目</p>
-            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-              添加一个本地代码目录即可开始与 Kiro CLI 对话
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              添加一个本地目录即可开始与 Kiro CLI 对话
             </p>
             <button
               type="button"
               onClick={() => void addProjectViaPicker()}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              className="apple-press mt-3.5 inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-2xs hover:bg-[var(--bg-hover)]"
             >
               <FolderPlus className="h-3.5 w-3.5" />
               <span>打开本地项目</span>
@@ -175,13 +184,13 @@ export const Sidebar: React.FC = () => {
             const projectThreads = filteredByProject.get(project.id) || [];
             const isCollapsed = Boolean(collapsed[project.id]);
             return (
-              <div key={project.id} className="space-y-0.5">
-                {/* Project Header */}
-                <div className="group flex items-center justify-between rounded-md px-1.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
+              <div key={project.id} className="space-y-1">
+                {/* Project Section Header */}
+                <div className="group flex items-center justify-between rounded-lg px-1.5 py-1 text-xs font-semibold tracking-[-0.01em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]">
                   <button
                     type="button"
                     onClick={() => setCollapsed((c) => ({ ...c, [project.id]: !c[project.id] }))}
-                    className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
                     {isCollapsed ? (
                       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
@@ -191,12 +200,12 @@ export const Sidebar: React.FC = () => {
                     <span className="truncate text-[var(--text-primary)]">{project.name}</span>
                   </button>
 
-                  <div className="flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                     <button
                       type="button"
                       onClick={() => openHome(project.id)}
                       title="在此项目新建会话"
-                      className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+                      className="apple-press rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                     >
                       <Plus className="h-3 w-3" />
                     </button>
@@ -211,7 +220,7 @@ export const Sidebar: React.FC = () => {
                           }
                         }}
                         title="新建 Worktree 隔离会话"
-                        className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+                        className="apple-press rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                       >
                         <GitBranch className="h-3 w-3" />
                       </button>
@@ -220,7 +229,7 @@ export const Sidebar: React.FC = () => {
                       type="button"
                       onClick={() => void deleteProject(project.id)}
                       title="从列表移除项目（不删除本地文件）"
-                      className="rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
+                      className="apple-press rounded-md p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -231,7 +240,7 @@ export const Sidebar: React.FC = () => {
                 {!isCollapsed && (
                   <div className="space-y-0.5 pl-2">
                     {projectThreads.length === 0 ? (
-                      <div className="px-2 py-1 text-[11px] text-[var(--text-muted)]">暂无会话</div>
+                      <div className="px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]">暂无会话</div>
                     ) : (
                       projectThreads.map((thread) => {
                         const isActive = thread.id === activeThreadId;
@@ -240,9 +249,9 @@ export const Sidebar: React.FC = () => {
                           <div
                             key={thread.id}
                             onClick={() => !isEditing && void selectThread(thread.id)}
-                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition ${
+                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition ${
                               isActive
-                                ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                                ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs ring-1 ring-black/[0.04] dark:bg-[var(--bg-active)] dark:ring-white/[0.06]'
                                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                             }`}
                           >
@@ -260,7 +269,7 @@ export const Sidebar: React.FC = () => {
                                     if (e.key === 'Escape') setEditingThreadId(null);
                                   }}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="w-full rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 py-0.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                                  className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] focus:outline-none"
                                 />
                               ) : (
                                 <span className="truncate">{thread.title}</span>
@@ -273,7 +282,7 @@ export const Sidebar: React.FC = () => {
                                   WT
                                 </span>
                               )}
-                              <span className="text-[10.5px] text-[var(--text-muted)] group-hover:hidden">
+                              <span className="text-[10.5px] tabular-nums text-[var(--text-muted)] group-hover:hidden">
                                 {formatRelativeTime(thread.updatedAt)}
                               </span>
                               <div className="hidden items-center gap-0.5 group-hover:flex">
@@ -284,7 +293,7 @@ export const Sidebar: React.FC = () => {
                                     void autoTitleThread(thread.id);
                                   }}
                                   title="用低耗模型智能重命名"
-                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                  className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                 >
                                   <Sparkles className="h-3 w-3" />
                                 </button>
@@ -296,7 +305,7 @@ export const Sidebar: React.FC = () => {
                                     setEditingTitle(thread.title);
                                   }}
                                   title="重命名"
-                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                  className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                 >
                                   <Pencil className="h-3 w-3" />
                                 </button>
@@ -307,7 +316,7 @@ export const Sidebar: React.FC = () => {
                                     void archiveThread(thread.id);
                                   }}
                                   title="归档此会话"
-                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                  className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                                 >
                                   <Archive className="h-3 w-3" />
                                 </button>
@@ -318,7 +327,7 @@ export const Sidebar: React.FC = () => {
                                     void deleteThread(thread.id, thread.mode === 'worktree');
                                   }}
                                   title={thread.mode === 'worktree' ? '删除会话并清理 Worktree' : '删除会话'}
-                                  className="rounded p-0.5 text-[var(--text-muted)] hover:text-rose-500"
+                                  className="apple-press rounded p-0.5 text-[var(--text-muted)] hover:text-rose-500"
                                 >
                                   <Trash2 className="h-3 w-3" />
                                 </button>
@@ -336,50 +345,64 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
 
-      {/* Bottom Footer */}
-      <div className="border-t border-[var(--border-color)] p-2 space-y-1.5">
+      {/* Streamlined Bottom Footer: Skills/Archive Micro-Row + Unified Account Card */}
+      <div className="space-y-1.5 border-t border-[var(--border-color)] px-2.5 py-2.5">
         <div className="flex items-center justify-between px-1.5 text-[11px] text-[var(--text-muted)]">
-          <span className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="apple-press flex items-center gap-1 rounded-md py-0.5 transition-colors hover:text-[var(--text-primary)]"
+            title="查看已发现的 Kiro 技能与环境设置"
+          >
             <Sparkles className="h-3 w-3" />
-            <span>已发现 {skills.length} 个 Kiro 技能</span>
-          </span>
+            <span>{skills.length} 个 Kiro 技能</span>
+          </button>
           <button
             type="button"
             onClick={() => setStorageModalOpen(true)}
-            className="flex items-center gap-1 text-[10.5px] hover:text-[var(--text-primary)]"
-            title="打开归档与磁盘清理管理"
+            className="apple-press flex items-center gap-1 rounded-md py-0.5 text-[10.5px] transition-colors hover:text-[var(--text-primary)]"
+            title="自动归档与磁盘缓存清理"
           >
             <Archive className="h-3 w-3" />
             <span>
-              已归档 {archivedCount}
+              归档 {archivedCount}
               {settings.autoArchiveDays > 0 ? ` · ${settings.autoArchiveDays}天` : ''}
             </span>
           </button>
         </div>
-        <button
-          type="button"
-          onClick={() => void addProjectViaPicker()}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <FolderPlus className="h-3.5 w-3.5" />
-          <span>添加项目目录</span>
-        </button>
 
-        {/* Logged-in Kiro account */}
+        {/* Logged-in Kiro account + integrated quota summary */}
         {(() => {
           const checking = !kiroEnv;
           const loggedIn = Boolean(kiroEnv?.authenticated);
           const account = checking ? '正在检测账号…' : loggedIn ? kiroEnv?.accountSummary || '已登录' : '未登录 Kiro 账号';
+          const providerText = loggedIn
+            ? kiroEnv?.accountProvider
+              ? `${kiroEnv.accountProvider} 登录`
+              : 'Kiro 账号'
+            : '';
+          const quotaText =
+            loggedIn && usageSummary?.synced
+              ? `余 ${Math.round(usageSummary.remainingCredits).toLocaleString('en-US')}`
+              : '';
+          const subLine = checking
+            ? '读取 kiro-cli 登录状态'
+            : loggedIn
+              ? [providerText, quotaText].filter(Boolean).join(' · ')
+              : kiroEnv?.installed
+                ? '点击登录'
+                : '未检测到 kiro-cli';
+
           return (
             <button
               type="button"
               disabled={checking}
               onClick={() => (loggedIn ? setUsageModalOpen(true) : setLoginModalOpen(true))}
               title={loggedIn ? `当前登录：${account}（点击查看额度与积分）` : '点击登录 Kiro 账号'}
-              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-[var(--bg-hover)]"
+              className="apple-press flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
             >
               <span
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                   loggedIn
                     ? 'bg-[var(--accent-bg)] text-[var(--accent-fg)]'
                     : 'border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]'
@@ -389,20 +412,10 @@ export const Sidebar: React.FC = () => {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-[var(--text-primary)]">{account}</span>
-                <span className="block truncate text-[10.5px] text-[var(--text-muted)]">
-                  {checking
-                    ? '读取 kiro-cli 登录状态'
-                    : loggedIn
-                    ? kiroEnv?.accountProvider
-                      ? `${kiroEnv.accountProvider} 登录`
-                      : 'Kiro 账号'
-                    : kiroEnv?.installed
-                      ? '点击登录'
-                      : '未检测到 kiro-cli'}
-                </span>
+                <span className="block truncate text-[10.5px] text-[var(--text-muted)]">{subLine}</span>
               </span>
               <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                className={`h-2 w-2 shrink-0 rounded-full ${
                   checking ? 'animate-pulse bg-[var(--border-strong)]' : loggedIn ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
               />

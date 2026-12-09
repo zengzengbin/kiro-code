@@ -395,19 +395,19 @@ function createWindow(): void {
   const bounds = saved
     ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
     : {
-        width: Math.min(clamp(Math.round(workW * 0.72), 1000, 1360), workW),
-        height: Math.min(clamp(Math.round(workH * 0.8), 660, 860), workH),
+        width: Math.min(clamp(Math.round(workW * 0.76), 1080, 1400), workW),
+        height: Math.min(clamp(Math.round(workH * 0.82), 680, 880), workH),
         center: true,
       };
   const darkTheme = store?.getSettings().theme === 'dark';
   mainWindow = new BrowserWindow({
     ...bounds,
     show: false,
-    minWidth: Math.min(900, workW),
+    minWidth: Math.min(920, workW),
     minHeight: Math.min(600, workH),
     frame: false,
-    titleBarStyle: 'hidden',
-    backgroundColor: darkTheme ? '#0e0f12' : '#ffffff',
+    thickFrame: true,
+    backgroundColor: darkTheme ? '#111215' : '#ffffff',
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -444,6 +444,8 @@ function createWindow(): void {
   });
 
   mainWindow.on('focus', () => mainWindow?.flashFrame(false));
+  mainWindow.on('maximize', () => sendToRenderer('win:maximized', true));
+  mainWindow.on('unmaximize', () => sendToRenderer('win:maximized', false));
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -808,10 +810,12 @@ function registerIpcHandlers(): void {
   // Window
   ipcMain.handle('win:minimize', () => mainWindow?.minimize());
   ipcMain.handle('win:maximizeToggle', () => {
-    if (!mainWindow) return;
+    if (!mainWindow) return false;
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
+    return mainWindow.isMaximized();
   });
+  ipcMain.handle('win:isMaximized', () => Boolean(mainWindow?.isMaximized()));
   ipcMain.handle('win:close', () => mainWindow?.close());
 }
 

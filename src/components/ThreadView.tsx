@@ -44,11 +44,11 @@ function ToolCallCard({ item }: { item: Extract<TimelineItem, { kind: 'tool_call
   const [expanded, setExpanded] = useState(item.status === 'failed');
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] transition">
+    <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)]">
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-[var(--bg-subtle)]"
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/80"
       >
         <div className="flex min-w-0 items-center gap-2">
           {item.status === 'completed' ? (
@@ -246,13 +246,13 @@ function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assist
   const latestPreviewLine = isActivelyThinking && !showThinking ? getLatestThinkingLine(item.thinking) : '';
 
   return (
-    <div className="my-3 space-y-2">
+    <div className="my-4 space-y-2.5">
       {hasThinking && (
-        <div className="overflow-hidden rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 transition-colors">
+        <div className="overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/65 transition-colors">
           <button
             type="button"
             onClick={() => setShowThinking((v) => !v)}
-            className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="flex w-full items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
             {isActivelyThinking ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-500" />
@@ -320,8 +320,8 @@ function UserBubble({ text }: { text: string }) {
   // Highlight leading /skill-name token like Codex
   const slashMatch = text.match(/^(\/[a-zA-Z0-9_-]+)(\s+[\s\S]*)?$/);
   return (
-    <div className="my-4 flex justify-end">
-      <div className="max-w-[85%] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+    <div className="my-5 flex justify-end">
+      <div className="max-w-[84%] rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap shadow-2xs">
         {slashMatch ? (
           <>
             <span className="mr-1.5 inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]">
@@ -522,13 +522,13 @@ export const ThreadView: React.FC = () => {
           在下方输入即自动新建会话，或从左侧选择历史会话继续
         </p>
 
-        <div className="mt-6 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="mt-6 grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
           {STARTER_PROMPTS.map((prompt) => (
             <button
               key={prompt}
               type="button"
               onClick={() => injectComposerText(prompt)}
-              className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              className="apple-press rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-left text-xs leading-relaxed text-[var(--text-secondary)] shadow-2xs hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)]"
             >
               {prompt}
             </button>
@@ -537,7 +537,7 @@ export const ThreadView: React.FC = () => {
 
         {skills.length > 0 && (
           <div className="mt-6 w-full max-w-2xl">
-            <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+            <div className="mb-2.5 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
               <Sparkles className="h-3 w-3" />
               <span>快捷调用 Kiro Skills</span>
             </div>
@@ -548,7 +548,7 @@ export const ThreadView: React.FC = () => {
                   type="button"
                   onClick={() => injectComposerText(`/${skill.name} `)}
                   title={skill.description}
-                  className="rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  className="apple-press rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)]/80 px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                 >
                   /{skill.name}
                 </button>
@@ -561,7 +561,7 @@ export const ThreadView: React.FC = () => {
   }
 
   return (
-    <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-5 py-4">
+    <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-6 sm:px-10 pt-6 pb-4">
       {loginBanner}
       {items.length === 0 ? (
         <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
@@ -576,13 +576,13 @@ export const ThreadView: React.FC = () => {
           </p>
 
           {/* Starter Prompts */}
-          <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
             {STARTER_PROMPTS.map((prompt) => (
               <button
                 key={prompt}
                 type="button"
                 onClick={() => void sendPrompt(activeThread.id, prompt)}
-                className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                className="apple-press rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3 text-left text-xs leading-relaxed text-[var(--text-secondary)] shadow-2xs hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text-primary)]"
               >
                 {prompt}
               </button>
@@ -592,7 +592,7 @@ export const ThreadView: React.FC = () => {
           {/* Quick Kiro Skills */}
           {skills.length > 0 && (
             <div className="mt-6 w-full">
-              <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <div className="mb-2.5 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
                 <Sparkles className="h-3 w-3" />
                 <span>快捷调用 Kiro Skills（输入 / 也可随时呼出）</span>
               </div>
@@ -603,7 +603,7 @@ export const ThreadView: React.FC = () => {
                     type="button"
                     onClick={() => injectComposerText(`/${skill.name} `)}
                     title={skill.description}
-                    className="rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    className="apple-press rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)]/80 px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                   >
                     /{skill.name}
                   </button>
@@ -613,7 +613,7 @@ export const ThreadView: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="mx-auto max-w-3xl pb-4">
+        <div className="mx-auto max-w-[760px] pb-6">
           {items.map((item) => {
             if (item.kind === 'user') return <UserBubble key={item.id} text={item.text} />;
             if (item.kind === 'assistant') return <AssistantBubble key={item.id} item={item} />;

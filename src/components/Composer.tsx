@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   AtSign,
+  ChevronDown,
   Cpu,
   Gauge,
   ListOrdered,
@@ -36,6 +37,14 @@ function formatModelLabel(m: KiroModelOption): string {
   if (typeof m.rateMultiplier === 'number') tags.push(`${m.rateMultiplier}x`);
   if (m.contextWindowTokens) tags.push(formatCtxWindow(m.contextWindowTokens));
   return tags.length > 0 ? `${m.name} (${tags.join(' · ')})` : m.name;
+}
+
+function formatCompactModelPill(m?: KiroModelOption): string {
+  if (!m) return 'Model';
+  const short = m.name
+    .replace(/^claude-(opus|sonnet|haiku)-/i, (_, tier: string) => `${tier.charAt(0).toUpperCase()}${tier.slice(1)} `);
+  if (typeof m.rateMultiplier === 'number') return `${short} · ${m.rateMultiplier}x`;
+  return short;
 }
 
 function ContextRing({ pct }: { pct: number }) {
@@ -97,7 +106,10 @@ const SlashPopover: React.FC<{
   onHover: (idx: number) => void;
   onPick: (cmd: SlashCommand) => void;
 }> = ({ items, selectedIndex, onHover, onPick }) => (
-  <div className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xl">
+  <div
+    style={{ ['--popover-origin' as string]: 'bottom left' }}
+    className="apple-popover apple-glass absolute bottom-full left-0 right-0 z-30 mb-2.5 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95"
+  >
     <div className="flex items-center justify-between border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
       <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
         <Sparkles className="h-3 w-3" />
@@ -268,8 +280,11 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
   };
 
   return (
-    <div className="shrink-0 px-5 pb-4 pt-1">
-      <div className="relative mx-auto max-w-3xl rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xs transition focus-within:border-[var(--border-strong)]">
+    <div className="shrink-0 px-6 sm:px-10 pb-5 pt-1.5">
+      <div
+        style={{ boxShadow: 'var(--shadow-composer)' }}
+        className="apple-glass relative mx-auto max-w-[760px] rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)]"
+      >
         {filteredSlash.length > 0 && (
           <SlashPopover
             items={filteredSlash}
@@ -310,20 +325,22 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
             }
           }}
           placeholder="描述要完成的任务，输入 / 调用技能，发送后自动新建会话…"
-          className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-0.5">
           {/* New-thread defaults: remembered from the last choice */}
-          <div className="flex flex-wrap items-center gap-0.5">
+          <div className="flex flex-wrap items-center gap-1">
             <label
-              className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              title="新会话使用的模型"
+              className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--bg-subtle)]/80 px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              title={`新会话使用的模型：${selectedModel ? formatModelLabel(selectedModel) : ''}`}
             >
-              <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <span className="whitespace-nowrap">{formatCompactModelPill(selectedModel)}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
               <select
                 value={selectedModel?.id}
                 onChange={(e) => void updateSettings({ defaultModel: e.target.value })}
-                className="max-w-[168px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
               >
                 {models.map((m) => (
                   <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -333,14 +350,16 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
               </select>
             </label>
             <label
-              className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               title="模型推理思考深度"
             >
-              <Gauge className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <span className="whitespace-nowrap">{EFFORT_LABELS[currentEffort] || currentEffort}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
               <select
                 value={currentEffort}
                 onChange={(e) => void updateSettings({ defaultEffortLevel: e.target.value })}
-                className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
               >
                 {effortOptions.map((lvl) => (
                   <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -349,12 +368,14 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
                 ))}
               </select>
             </label>
-            <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
-              <Shield className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <label className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+              <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+              <span className="whitespace-nowrap">{PERMISSION_LABELS[settings.defaultPermissionMode]}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
               <select
                 value={settings.defaultPermissionMode}
                 onChange={(e) => void updateSettings({ defaultPermissionMode: e.target.value as PermissionMode })}
-                className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
               >
                 {(Object.keys(PERMISSION_LABELS) as PermissionMode[]).map((mode) => (
                   <option key={mode} value={mode} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -369,7 +390,7 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
             disabled={!text.trim() || busy}
             onClick={() => void handleSubmit()}
             title="发送 (Enter)"
-            className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            className="apple-press flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
           >
             <ArrowUp className="h-3.5 w-3.5" />
           </button>
@@ -643,8 +664,8 @@ export const Composer: React.FC = () => {
   };
 
   return (
-    <div className="shrink-0 px-5 pb-4 pt-1">
-      <div className="relative mx-auto max-w-3xl">
+    <div className="shrink-0 px-6 sm:px-10 pb-5 pt-1.5">
+      <div className="relative mx-auto max-w-[760px]">
         {/* Slash Command / Skill Popover */}
         {slashMatch !== null && filteredSlash.length > 0 && (
           <SlashPopover
@@ -657,7 +678,10 @@ export const Composer: React.FC = () => {
 
         {/* @File Mention Popover */}
         {mentionQuery !== null && mentionFiles.length > 0 && (
-          <div className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xl">
+          <div
+            style={{ ['--popover-origin' as string]: 'bottom left' }}
+            className="apple-popover apple-glass absolute bottom-full left-0 right-0 z-30 mb-2.5 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95"
+          >
             <div className="border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
               引用工作区文件 (@)
             </div>
@@ -710,8 +734,11 @@ export const Composer: React.FC = () => {
           </div>
         )}
 
-        {/* Main Codex Composer Card */}
-        <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] shadow-xs transition focus-within:border-[var(--border-strong)]">
+        {/* Main Floating Apple Composer Card */}
+        <div
+          style={{ boxShadow: 'var(--shadow-composer)' }}
+          className="apple-glass rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)]"
+        >
           <textarea
             ref={textareaRef}
             rows={2}
@@ -720,15 +747,15 @@ export const Composer: React.FC = () => {
             onKeyDown={handleKeyDown}
             placeholder={
               isRunning
-                ? 'Kiro 正在执行，继续输入可加入发送队列...'
+                ? 'Kiro 正在执行，继续输入可加入发送队列…'
                 : '向 Kiro 下达开发指令… 输入 / 调用技能，输入 @ 引用文件'
             }
-            className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
 
           {/* Bottom Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 pt-1">
-            <div className="flex flex-wrap items-center gap-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1">
               {/* Quick / and @ triggers */}
               <button
                 type="button"
@@ -737,10 +764,10 @@ export const Composer: React.FC = () => {
                   textareaRef.current?.focus();
                 }}
                 title="调用 Kiro 技能或斜杠命令 (/)"
-                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Slash className="h-3.5 w-3.5" />
-                <span>技能</span>
+                <span className="hidden sm:inline">技能</span>
               </button>
 
               <button
@@ -750,24 +777,26 @@ export const Composer: React.FC = () => {
                   textareaRef.current?.focus();
                 }}
                 title="引用工作区文件 (@)"
-                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <AtSign className="h-3.5 w-3.5" />
-                <span>文件</span>
+                <span className="hidden sm:inline">文件</span>
               </button>
 
               <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
 
               {/* Model selector (Claude 5.5 series) */}
               <label
-                className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                title={selectedModel?.description || '选择 Claude 5.5 模型'}
+                className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--bg-subtle)]/80 px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                title={selectedModel ? formatModelLabel(selectedModel) : '选择 Claude 5.5 模型'}
               >
-                <Cpu className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span className="whitespace-nowrap">{formatCompactModelPill(selectedModel)}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                 <select
                   value={selectedModelId}
                   onChange={(e) => void setThreadModel(activeThread.id, e.target.value)}
-                  className="max-w-[168px] cursor-pointer truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 >
                   {models.map((m) => (
                     <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -777,17 +806,19 @@ export const Composer: React.FC = () => {
                 </select>
               </label>
 
-              {/* Reasoning Effort selector (for models supporting effort levels) */}
+              {/* Reasoning Effort selector */}
               {effortOptions.length > 0 && (
                 <label
-                  className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   title="模型推理思考深度"
                 >
-                  <Gauge className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  <span className="whitespace-nowrap">{EFFORT_LABELS[currentEffort || effortOptions[0]] || currentEffort}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                   <select
                     value={currentEffort || effortOptions[0]}
                     onChange={(e) => void setThreadEffort(activeThread.id, e.target.value)}
-                    className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                   >
                     {effortOptions.map((lvl) => (
                       <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -799,14 +830,16 @@ export const Composer: React.FC = () => {
               )}
 
               {/* Permission mode selector */}
-              <label className="flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
-                <Shield className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <label className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span className="whitespace-nowrap">{PERMISSION_LABELS[activeThread.permissionMode]}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                 <select
                   value={activeThread.permissionMode}
                   onChange={(e) =>
                     void setThreadPermissionMode(activeThread.id, e.target.value as PermissionMode)
                   }
-                  className="cursor-pointer bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 >
                   {(Object.keys(PERMISSION_LABELS) as PermissionMode[]).map((mode) => (
                     <option key={mode} value={mode} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -828,7 +861,7 @@ export const Composer: React.FC = () => {
                   setContextPopoverOpen((v) => !v);
                 }}
                 title="查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
-                className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-2 text-[11px] font-mono text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="apple-press flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)]/75 px-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ContextRing pct={ctxPct} />
                 <span>
@@ -839,8 +872,12 @@ export const Composer: React.FC = () => {
               {contextPopoverOpen && (
                 <div
                   ref={ctxPopoverRef}
-                  style={{ left: `${ctxPopoverPos.left}px`, bottom: `${ctxPopoverPos.bottom}px` }}
-                  className="fixed z-50 w-80 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3.5 text-xs shadow-2xl"
+                  style={{
+                    left: `${ctxPopoverPos.left}px`,
+                    bottom: `${ctxPopoverPos.bottom}px`,
+                    ['--popover-origin' as string]: 'bottom right',
+                  }}
+                  className="apple-popover apple-glass fixed z-50 w-80 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95 p-4 text-xs"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-[var(--text-primary)]">上下文上限与实时占用</span>
@@ -1015,10 +1052,10 @@ export const Composer: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void cancelTurn(activeThread.id)}
-                  className="flex h-7 items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-400"
+                  className="apple-press flex h-7 items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-400"
                   title="停止当前执行"
                 >
-                  <Square className="h-3 w-3 fill-current" />
+                  <Square className="h-2.5 w-2.5 fill-current" />
                   <span>停止</span>
                 </button>
               )}
@@ -1028,7 +1065,9 @@ export const Composer: React.FC = () => {
                 disabled={!text.trim()}
                 onClick={handleSubmit}
                 title={isRunning ? '加入发送队列' : '发送 (Enter)'}
-                className="flex h-7 items-center gap-1 rounded-lg bg-[var(--accent-bg)] px-2.5 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                className={`apple-press flex h-7 items-center justify-center gap-1 rounded-full bg-[var(--accent-bg)] text-xs font-medium text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30 ${
+                  isRunning ? 'px-2.5' : 'w-7'
+                }`}
               >
                 {isRunning ? (
                   <>

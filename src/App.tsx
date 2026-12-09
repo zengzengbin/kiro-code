@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { FileDiff, FolderTree, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FileDiff, FolderTree, PanelRightClose } from 'lucide-react';
 import { Composer } from '@/components/Composer';
 import { DiffPanel } from '@/components/DiffPanel';
 import { FilesPanel } from '@/components/FilesPanel';
@@ -12,6 +12,120 @@ import { ThreadView } from '@/components/ThreadView';
 import { TitleBar } from '@/components/TitleBar';
 import { UsageModal } from '@/components/UsageModal';
 import { useAppStore } from '@/store/useAppStore';
+
+/** Apple WWDC progressive rubber-band resistance at soft boundaries */
+function rubberband(overshoot: number, dimension: number, constant = 0.35): number {
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
+}
+
+function readStoredSize(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(window.localStorage.getItem(key));
+    if (Number.isFinite(raw) && raw >= min && raw <= max) return raw;
+  } catch {
+    // ignore
+  }
+  return fallback;
+}
+
+function useAppleResizable(opts: {
+  storageKey: string;
+  initial: number;
+  min: number;
+  max: number;
+  axis: 'x' | 'y';
+  invert?: boolean;
+}) {
+  const { storageKey, initial, min, max, axis, invert = false } = opts;
+  const [size, setSize] = useState<number>(() => readStoredSize(storageKey, initial, min, max));
+  const [dragging, setDragging] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const dragStartRef = useRef<{ pointer: number; startSize: number } | null>(null);
+  const liveSizeRef = useRef(size);
+  liveSizeRef.current = size;
+
+  const persist = useCallback(
+    (val: number) => {
+      try {
+        window.localStorage.setItem(storageKey, String(Math.round(val)));
+      } catch {
+        // ignore
+      }
+    },
+    [storageKey]
+  );
+
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStartRef.current = {
+        pointer: axis === 'x' ? e.clientX : e.clientY,
+        startSize: liveSizeRef.current,
+      };
+      setSettling(false);
+      setDragging(true);
+    },
+    [axis]
+  );
+
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragStartRef.current;
+      if (!st) return;
+      const pos = axis === 'x' ? e.clientX : e.clientY;
+      const delta = pos - st.pointer;
+      const raw = st.startSize + (invert ? -delta : delta);
+
+      let next = raw;
+      if (raw < min) {
+        next = Math.max(min - 22, min - rubberband(min - raw, 48));
+      } else if (raw > max) {
+        next = Math.min(max + 22, max + rubberband(raw - max, 48));
+      }
+      setSize(next);
+    },
+    [axis, invert, min, max]
+  );
+
+  const finishDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!dragStartRef.current) return;
+      dragStartRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      setDragging(false);
+      const clamped = Math.max(min, Math.min(max, liveSizeRef.current));
+      if (Math.abs(clamped - liveSizeRef.current) > 0.5) {
+        setSettling(true);
+        setSize(clamped);
+      }
+      persist(clamped);
+    },
+    [min, max, persist]
+  );
+
+  const onDoubleClick = useCallback(() => {
+    setSettling(true);
+    setSize(initial);
+    persist(initial);
+  }, [initial, persist]);
+
+  return {
+    size,
+    dragging,
+    settling,
+    handleProps: {
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: finishDrag,
+      onPointerCancel: finishDrag,
+      onDoubleClick,
+    },
+  };
+}
 
 export const App: React.FC = () => {
   const {
@@ -36,6 +150,32 @@ export const App: React.FC = () => {
     setUsageModalOpen,
     refreshUsageSummary,
   } = useAppStore();
+
+  const sidebarResize = useAppleResizable({
+    storageKey: 'kiro.ui.sidebarWidth',
+    initial: 260,
+    min: 220,
+    max: 380,
+    axis: 'x',
+  });
+
+  const rightResize = useAppleResizable({
+    storageKey: 'kiro.ui.rightPanelWidth',
+    initial: 400,
+    min: 320,
+    max: 600,
+    axis: 'x',
+    invert: true,
+  });
+
+  const terminalResize = useAppleResizable({
+    storageKey: 'kiro.ui.terminalHeight',
+    initial: 220,
+    min: 140,
+    max: 460,
+    axis: 'y',
+    invert: true,
+  });
 
   useEffect(() => {
     void bootstrap();
@@ -70,7 +210,7 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener('change', apply);
   }, [settings.theme]);
 
-  // Global Codex-style keyboard shortcuts
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
@@ -97,38 +237,108 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+        sidebarResize.dragging || rightResize.dragging ? 'cursor-col-resize select-none' : ''
+      } ${terminalResize.dragging ? 'cursor-row-resize select-none' : ''}`}
+    >
       <TitleBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Rail: Projects & Threads */}
-        {sidebarOpen && <Sidebar />}
+        {/* Left Rail: Projects & Threads with 1:1 Resizable Splitter */}
+        {sidebarOpen && (
+          <div
+            style={{
+              width: `${sidebarResize.size}px`,
+              transition: sidebarResize.settling ? 'width 240ms var(--spring-snappy)' : 'none',
+            }}
+            className="relative flex h-full shrink-0"
+          >
+            <Sidebar />
+            <div
+              {...sidebarResize.handleProps}
+              title="拖拽调节侧栏宽度（双击恢复默认）"
+              className="group absolute -right-1 top-0 bottom-0 z-20 w-2.5 cursor-col-resize touch-none"
+            >
+              <div
+                className={`mx-auto h-full w-[2px] rounded-full transition-colors ${
+                  sidebarResize.dragging
+                    ? 'bg-[var(--accent-tint)]'
+                    : 'bg-transparent group-hover:bg-[var(--border-strong)]'
+                }`}
+              />
+            </div>
+          </div>
+        )}
 
-        {/* Center Pane: Conversation Stream + Composer + Toggleable Terminal */}
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+        {/* Center Pane: Conversation Stream + Floating Composer + Resizable Terminal */}
+        <main className="relative flex min-w-[360px] flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
           <ThreadView />
           <Composer />
-          {terminalOpen && <TerminalPanel />}
+          {terminalOpen && (
+            <div
+              style={{
+                height: `${terminalResize.size}px`,
+                transition: terminalResize.settling ? 'height 240ms var(--spring-snappy)' : 'none',
+              }}
+              className="relative flex shrink-0 flex-col"
+            >
+              <div
+                {...terminalResize.handleProps}
+                title="拖拽调节终端高度（双击恢复默认）"
+                className="group absolute -top-1 left-0 right-0 z-20 h-2.5 cursor-row-resize touch-none"
+              >
+                <div
+                  className={`my-auto h-[2px] w-full transition-colors ${
+                    terminalResize.dragging
+                      ? 'bg-[var(--accent-tint)]'
+                      : 'bg-transparent group-hover:bg-[var(--border-strong)]'
+                  }`}
+                />
+              </div>
+              <TerminalPanel />
+            </div>
+          )}
         </main>
 
-        {/* Right Inspection Pane: Diff Review & Files (Collapsible) */}
-        {rightPanelOpen ? (
-          <aside className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border-color)] bg-[var(--bg-sidebar)]">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-color)] px-2 text-xs">
-              <div className="flex items-center gap-1">
+        {/* Right Inspection Pane: Diff Review & Files (Cleanly hidden when collapsed — no dead 28px gutter) */}
+        {rightPanelOpen && (
+          <aside
+            style={{
+              width: `${rightResize.size}px`,
+              transition: rightResize.settling ? 'width 240ms var(--spring-snappy)' : 'none',
+            }}
+            className="relative flex h-full shrink-0 flex-col border-l border-[var(--border-color)] bg-[var(--bg-sidebar)]"
+          >
+            <div
+              {...rightResize.handleProps}
+              title="拖拽调节审查面板宽度（双击恢复默认）"
+              className="group absolute -left-1 top-0 bottom-0 z-20 w-2.5 cursor-col-resize touch-none"
+            >
+              <div
+                className={`mx-auto h-full w-[2px] rounded-full transition-colors ${
+                  rightResize.dragging
+                    ? 'bg-[var(--accent-tint)]'
+                    : 'bg-transparent group-hover:bg-[var(--border-strong)]'
+                }`}
+              />
+            </div>
+
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-[var(--border-color)] px-2.5 text-xs">
+              <div className="flex items-center gap-0.5 rounded-lg bg-[var(--bg-active)]/70 p-0.5">
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('diff')}
-                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                  className={`apple-press flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 ${
                     rightPanelTab === 'diff'
-                      ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <FileDiff className="h-3.5 w-3.5" />
                   <span>代码审查</span>
                   {gitStatus && gitStatus.files.length > 0 && (
-                    <span className="rounded-full bg-[var(--bg-surface)] px-1.5 text-[10px] font-mono">
+                    <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 font-mono text-[10px] tabular-nums">
                       {gitStatus.files.length}
                     </span>
                   )}
@@ -136,10 +346,10 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRightPanelTab('files')}
-                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                  className={`apple-press flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 ${
                     rightPanelTab === 'files'
-                      ? 'bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                      ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <FolderTree className="h-3.5 w-3.5" />
@@ -150,7 +360,7 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={() => setRightPanelOpen(false)}
                 title="收起右侧面板 (Ctrl+Shift+B)"
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="apple-press flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <PanelRightClose className="h-3.5 w-3.5" />
               </button>
@@ -160,17 +370,6 @@ export const App: React.FC = () => {
               {rightPanelTab === 'diff' ? <DiffPanel /> : <FilesPanel />}
             </div>
           </aside>
-        ) : (
-          <div className="flex h-full w-7 shrink-0 flex-col items-center border-l border-[var(--border-color)] bg-[var(--bg-sidebar)] pt-2">
-            <button
-              type="button"
-              onClick={() => setRightPanelOpen(true)}
-              title="展开右侧代码审查与文件面板 (Ctrl+Shift+B)"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <PanelRightOpen className="h-3.5 w-3.5" />
-            </button>
-          </div>
         )}
       </div>
 
@@ -181,10 +380,10 @@ export const App: React.FC = () => {
 
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border px-3.5 py-2 text-xs font-medium shadow-lg ${
+          className={`apple-popover apple-glass fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border px-4 py-2.5 text-xs font-medium ${
             toast.level === 'error'
-              ? 'border-rose-500/40 bg-rose-600 text-white'
-              : 'border-[var(--border-color)] bg-[var(--accent-bg)] text-[var(--accent-fg)]'
+              ? 'border-rose-500/40 bg-rose-600/95 text-white'
+              : 'border-[var(--border-color)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)]'
           }`}
         >
           {toast.message}

@@ -29,19 +29,19 @@ function CodeBlock({ className, children }: { className?: string; children: Reac
   };
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]">
-      <div className="flex items-center justify-between border-b border-[var(--border-color)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/80">
+      <div className="flex items-center justify-between border-b border-[var(--border-color)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
         <span className="font-mono uppercase tracking-wide">{lang || 'code'}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="apple-press flex items-center gap-1 rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 text-[12.5px] leading-relaxed font-mono">
+      <pre className="overflow-x-auto p-3.5 text-[12.5px] leading-relaxed font-mono">
         <code
           className={`hljs ${lang ? `language-${lang}` : ''}`}
           dangerouslySetInnerHTML={{ __html: highlighted }}
@@ -64,7 +64,7 @@ export const MarkdownContent: React.FC<{ content: string }> = React.memo(({ cont
             if (!isBlock) {
               return (
                 <code
-                  className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--text-primary)] border border-[var(--border-color)]"
+                  className="mx-[1.5px] rounded-[5px] bg-[var(--code-inline-bg)] px-1.5 py-[1.5px] font-mono text-[0.875em] text-[var(--code-inline-fg)]"
                   {...props}
                 >
                   {children}

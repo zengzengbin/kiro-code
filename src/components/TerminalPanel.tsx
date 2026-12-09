@@ -97,7 +97,7 @@ export const TerminalPanel: React.FC = () => {
   }, [cwd, isDark]);
 
   return (
-    <div className="flex h-56 shrink-0 flex-col border-t border-[var(--border-color)] bg-[var(--bg-sidebar)]">
+    <div className="flex h-full flex-col border-t border-[var(--border-color)] bg-[var(--bg-sidebar)]">
       <div className="flex h-8 shrink-0 items-center justify-between border-b border-[var(--border-color)] px-3 text-xs">
         <div className="flex min-w-0 items-center gap-2">
           <TerminalIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
