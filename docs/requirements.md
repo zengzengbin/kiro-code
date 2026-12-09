@@ -1,0 +1,52 @@
+# Requirements
+
+## 目标
+
+基于 Windows 原生 `kiro-cli`（ACP 协议）打造一款高仿 OpenAI Codex Desktop 的简体中文桌面端 GUI（Kiro Code），替代 Kiro IDE 作为日常主力 AI 编程工作台，并交付可直接双击运行的 Windows `.exe`。
+
+## 来源
+
+- 用户对话需求（2026-12-09），参考项目 `msk-labs/grok-build-gui` 与 OpenAI Codex Desktop 交互范式。
+
+## 范围
+
+- 做：
+  - 从零精简自研 Electron + React + TypeScript 桌面应用（全界面简体中文）
+  - 通过标准 ACP（`kiro-cli acp`）实现多线程流式对话、思考过程折叠、工具调用卡片、执行计划清单与交互式权限审批
+  - `/` 技能与斜杠命令模糊补全（聚合全局/项目 Kiro Skills、Steering、ACP 命令与内置命令）与 `@` 文件引用
+  - Prompt Queue 发送队列、右侧实时 Git Diff 审查（含提建议与 Stage/Unstage/Revert）、工作区文件预览、底部内嵌终端、Git Worktree 隔离并行线程
+  - 内置可视化 Kiro 账号登录弹窗（直连 Google / GitHub / AWS Builder ID 浏览器授权 + 可见终端兜底）
+  - Windows 安装包与便携版 `.exe` 打包及桌面快捷方式
+- 不做：
+  - 不做完整代码编辑器（不替代 VS Code/Cursor 编辑体验，聚焦 Codex 指挥台与代码审查）
+  - 不依赖 WSL 运行 `kiro-cli`（以 Windows 原生 `kiro-cli.exe` 为主）
+  - 暂不做云端同步、多端账号云存储或自动更新服务器
+
+## 需求
+
+### 已确认
+
+- 架构路线：从零精简自研，Electron + React + TypeScript。
+- 界面语言：全界面简体中文（含安装向导、权限选项与内置智能体文案）。
+- 交互复刻：Codex 三栏布局、`/` 调用技能、`@` 引用文件、Prompt 队列、实时 Diff 审查、内嵌终端、Git Worktree 隔离线程。
+- 环境约束：本机已卸载 Kiro IDE，仅保留 Windows 原生 `kiro-cli`（3.10.0）。
+- 交付形态：Windows `.exe`（NSIS 安装包 + Portable 便携版）及桌面快捷方式。
+
+### 假设
+
+- 用户日常使用 Windows 11 x64，登录方式以 Google / GitHub / AWS Builder ID 或 Pro Identity Center 为主。
+- Kiro CLI 3.x 默认 v3 ACP 引擎可持续兼容标准 JSON-RPC 2.0 `session/update` 与 `session/request_permission`。
+
+### 待确认
+
+- 登录后实测真实 `kiro-cli acp` 多轮对话与工具审批字段是否需要针对 Kiro v3 特定扩展字段做额外适配 — 影响阶段：3
+- 是否需要新增二期高阶能力（Worktree 一键合并回主分支、Kiro MCP 可视化管理、分栏 Diff、右键菜单/全局快捷键） — 影响阶段：4
+
+## 阶段计划
+
+| 阶段 | 内容 | 验收标准 |
+|---|---|---|
+| 1 | 完成 Windows `kiro-cli` 安装、卸载 Kiro IDE、搭建 Electron+React+ACP 核心架构与 Codex 三栏 UI、打包首个 `.exe` | `typecheck` / `vitest` / `build` / `package:win` 全通过，打包 EXE 实机启动无报错 |
+| 2 | 完善全界面简体中文汉化、修复登录弹窗拉起浏览器问题、交付新版 `.exe` 与桌面快捷方式 | 登录弹窗支持 4 种方式直拉浏览器/可见终端，新版 EXE 通过冒烟校验，桌面快捷方式可用 |
+| 3 | 用户完成 `kiro-cli login` 后的真实 ACP 端到端联调（流式输出、`/技能名` 调用、工具审批、实时 Diff 刷新与 Worktree 实测） | 真实对话可完成代码修改、权限审批与右侧 Diff 联动，无协议解析异常 |
+| 4 | 按实测反馈迭代高阶 Codex 体验（Worktree 交接/合并、MCP/Steering 管理面板、分栏 Diff、窗口状态记忆与性能优化） | 每项新增功能具备单元测试或实机验证并通过全量校验 |

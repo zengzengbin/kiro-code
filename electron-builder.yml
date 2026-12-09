@@ -1,0 +1,34 @@
+appId: com.kirocode.gui
+productName: Kiro Code
+directories:
+  output: release
+  buildResources: build
+asar: true
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.ico
+  - package.json
+  - "!node_modules/**/*"
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Kiro Code
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: "2052"
+  artifactName: "Kiro-Code-Setup-${version}.exe"
+portable:
+  artifactName: "Kiro-Code-Portable-${version}.exe"

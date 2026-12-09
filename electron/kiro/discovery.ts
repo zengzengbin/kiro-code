@@ -1,0 +1,297 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type { KiroAgent, KiroEnvironment, KiroSkill, SlashCommand } from '@shared/types';
+
+const execFileAsync = promisify(execFile);
+
+const BUILTIN_AGENTS: KiroAgent[] = [
+  { name: 'kiro_default', description: 'Kiro 默认全能开发 Agent', scope: 'builtin' },
+  { name: 'kiro_planner', description: 'Kiro 任务规划与架构设计 Agent', scope: 'builtin' },
+  { name: 'kiro_help', description: 'Kiro CLI 帮助与使用说明 Agent', scope: 'builtin' },
+];
+
+export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
+  { name: 'clear', description: '清空当前线程对话并重置 ACP 会话', source: 'builtin' },
+  { name: 'diff', description: '打开/聚焦右侧 Git Diff 审查面板', source: 'builtin' },
+  { name: 'terminal', description: '打开/切换内嵌终端面板', source: 'builtin' },
+  { name: 'files', description: '打开右侧工作区文件浏览面板', source: 'builtin' },
+  { name: 'worktree', description: '基于当前项目新建一个 Git Worktree 隔离线程', source: 'builtin' },
+  { name: 'settings', description: '打开 Kiro CLI 与界面设置', source: 'builtin' },
+];
+
+export function findKiroBinary(customPath?: string): string | null {
+  const candidates: string[] = [];
+  if (customPath && customPath.trim()) {
+    candidates.push(customPath.trim());
+  }
+
+  if (process.platform === 'win32') {
+    const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(
+      path.join(localAppData, 'Kiro-Cli', 'kiro-cli.exe'),
+      path.join(programFiles, 'Kiro-Cli', 'kiro-cli.exe'),
+      path.join(programFiles, 'Kiro-Cli', 'bin', 'kiro-cli.exe'),
+      path.join(localAppData, 'Programs', 'Kiro-Cli', 'kiro-cli.exe'),
+      path.join(os.homedir(), '.local', 'bin', 'kiro-cli.exe')
+    );
+  } else {
+    candidates.push(
+      path.join(os.homedir(), '.local', 'bin', 'kiro-cli'),
+      '/usr/local/bin/kiro-cli',
+      '/opt/homebrew/bin/kiro-cli'
+    );
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Search PATH
+  const envPath = process.env.PATH || '';
+  const pathExts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of pathExts) {
+      const full = path.join(dir, `kiro-cli${ext}`);
+      try {
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          return full;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return null;
+}
+
+async function runBinary(binary: string, args: string[], timeout = 8000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync(binary, args, {
+      timeout,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    });
+    return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
+  } catch (err: unknown) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      stdout: (e.stdout || '').trim(),
+      stderr: (e.stderr || e.message || '').trim(),
+    };
+  }
+}
+
+export async function inspectKiroEnvironment(customPath?: string): Promise<KiroEnvironment> {
+  const binaryPath = findKiroBinary(customPath);
+  if (!binaryPath) {
+    return {
+      installed: false,
+      binaryPath: null,
+      version: null,
+      authenticated: false,
+      accountSummary: null,
+      acpSupported: false,
+      error: '未检测到 kiro-cli，请确认已安装或在设置中指定路径。',
+    };
+  }
+
+  const [verRes, whoamiRes, acpHelpRes] = await Promise.all([
+    runBinary(binaryPath, ['--version']),
+    runBinary(binaryPath, ['whoami']),
+    runBinary(binaryPath, ['acp', '--help']),
+  ]);
+
+  const version = verRes.ok ? verRes.stdout.split(/\r?\n/)[0] : null;
+  const whoamiText = [whoamiRes.stdout, whoamiRes.stderr].filter(Boolean).join('\n').trim();
+  const looksLoggedOut = /not logged in|unauthenticated|please log in|no active|login/i.test(whoamiText);
+  const authenticated = whoamiRes.ok && Boolean(whoamiRes.stdout) && !looksLoggedOut;
+
+  return {
+    installed: true,
+    binaryPath,
+    version,
+    authenticated,
+    accountSummary: authenticated ? whoamiRes.stdout.split(/\r?\n/)[0] : null,
+    acpSupported: acpHelpRes.ok,
+    error: !verRes.ok ? verRes.stderr || '无法执行 kiro-cli --version' : undefined,
+  };
+}
+
+function parseFrontmatter(content: string): { name?: string; description?: string; model?: string } {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return {};
+  const result: { name?: string; description?: string; model?: string } = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const kv = line.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.+)$/);
+    if (!kv) continue;
+    const key = kv[1].trim().toLowerCase();
+    const val = kv[2].trim().replace(/^['"]|['"]$/g, '');
+    if (key === 'name') result.name = val;
+    if (key === 'description') result.description = val;
+    if (key === 'model') result.model = val;
+  }
+  return result;
+}
+
+function readSkillsFromDir(dir: string, scope: 'user' | 'project'): KiroSkill[] {
+  const skills: KiroSkill[] = [];
+  if (!fs.existsSync(dir)) return skills;
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const skillFile = path.join(fullPath, 'SKILL.md');
+        if (fs.existsSync(skillFile)) {
+          const content = fs.readFileSync(skillFile, 'utf8');
+          const fm = parseFrontmatter(content);
+          skills.push({
+            name: fm.name || entry.name,
+            description: fm.description || `Kiro Skill (${scope})`,
+            scope,
+            filePath: skillFile,
+          });
+        }
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        const content = fs.readFileSync(fullPath, 'utf8');
+        const fm = parseFrontmatter(content);
+        const baseName = entry.name.replace(/\.md$/i, '');
+        skills.push({
+          name: fm.name || baseName,
+          description: fm.description || `Kiro Skill (${scope})`,
+          scope,
+          filePath: fullPath,
+        });
+      }
+    }
+  } catch {
+    // ignore read errors
+  }
+  return skills;
+}
+
+function readSteeringFromDir(dir: string, scope: 'user' | 'project'): SlashCommand[] {
+  const items: SlashCommand[] = [];
+  if (!fs.existsSync(dir)) return items;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const fullPath = path.join(dir, entry.name);
+      const content = fs.readFileSync(fullPath, 'utf8');
+      const fm = parseFrontmatter(content);
+      const name = entry.name.replace(/\.md$/i, '');
+      items.push({
+        name,
+        description: fm.description || `Steering 规范 (${scope})`,
+        source: 'steering',
+        filePath: fullPath,
+      });
+    }
+  } catch {
+    // ignore
+  }
+  return items;
+}
+
+function readAgentsFromDir(dir: string, scope: 'user' | 'project'): KiroAgent[] {
+  const agents: KiroAgent[] = [];
+  if (!fs.existsSync(dir)) return agents;
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const fullPath = path.join(dir, entry.name);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as {
+          name?: string;
+          description?: string;
+          model?: string;
+        };
+        const name = parsed.name || entry.name.replace(/\.json$/i, '');
+        agents.push({
+          name,
+          description: parsed.description || `自定义 Kiro Agent (${scope})`,
+          scope,
+          filePath: fullPath,
+          model: parsed.model,
+        });
+      } catch {
+        // ignore invalid json
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return agents;
+}
+
+export function discoverKiroResources(projectCwd?: string): {
+  skills: KiroSkill[];
+  agents: KiroAgent[];
+  slashCommands: SlashCommand[];
+} {
+  const userKiro = path.join(os.homedir(), '.kiro');
+  const skills: KiroSkill[] = [
+    ...readSkillsFromDir(path.join(userKiro, 'skills'), 'user'),
+  ];
+  const steering: SlashCommand[] = [
+    ...readSteeringFromDir(path.join(userKiro, 'steering'), 'user'),
+  ];
+  const agents: KiroAgent[] = [
+    ...BUILTIN_AGENTS,
+    ...readAgentsFromDir(path.join(userKiro, 'agents'), 'user'),
+  ];
+
+  if (projectCwd) {
+    const projKiro = path.join(projectCwd, '.kiro');
+    skills.push(...readSkillsFromDir(path.join(projKiro, 'skills'), 'project'));
+    steering.push(...readSteeringFromDir(path.join(projKiro, 'steering'), 'project'));
+    agents.push(...readAgentsFromDir(path.join(projKiro, 'agents'), 'project'));
+  }
+
+  // Deduplicate by name (project overrides user)
+  const skillMap = new Map<string, KiroSkill>();
+  for (const s of skills) skillMap.set(s.name, s);
+  const uniqueSkills = Array.from(skillMap.values());
+
+  const agentMap = new Map<string, KiroAgent>();
+  for (const a of agents) agentMap.set(a.name, a);
+  const uniqueAgents = Array.from(agentMap.values());
+
+  const slashMap = new Map<string, SlashCommand>();
+  for (const cmd of BUILTIN_SLASH_COMMANDS) {
+    slashMap.set(cmd.name, cmd);
+  }
+  for (const s of uniqueSkills) {
+    slashMap.set(s.name, {
+      name: s.name,
+      description: s.description,
+      source: 'skill',
+      filePath: s.filePath,
+      argumentHint: '[参数/上下文]',
+    });
+  }
+  for (const st of steering) {
+    if (!slashMap.has(st.name)) {
+      slashMap.set(st.name, st);
+    }
+  }
+
+  return {
+    skills: uniqueSkills,
+    agents: uniqueAgents,
+    slashCommands: Array.from(slashMap.values()),
+  };
+}

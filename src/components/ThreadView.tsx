@@ -1,0 +1,513 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  FileCode2,
+  FileEdit,
+  FolderOpen,
+  ListChecks,
+  Loader2,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Terminal as TerminalIcon,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import type { PermissionRequest, TimelineItem } from '@shared/types';
+import { useAppStore } from '@/store/useAppStore';
+import { MarkdownContent } from '@/utils/markdown';
+
+function ToolIcon({ kind }: { kind?: string }) {
+  switch (kind) {
+    case 'execute':
+      return <TerminalIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />;
+    case 'edit':
+    case 'delete':
+      return <FileEdit className="h-3.5 w-3.5 text-[var(--text-secondary)]" />;
+    case 'read':
+      return <FileCode2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" />;
+    case 'search':
+      return <Search className="h-3.5 w-3.5 text-[var(--text-secondary)]" />;
+    default:
+      return <Wrench className="h-3.5 w-3.5 text-[var(--text-secondary)]" />;
+  }
+}
+
+function ToolCallCard({ item }: { item: Extract<TimelineItem, { kind: 'tool_call' }> }) {
+  const [expanded, setExpanded] = useState(item.status === 'failed');
+
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] transition">
+      <button
+        type="button"
+        onClick={() => setExpanded((e) => !e)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-[var(--bg-subtle)]"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {item.status === 'completed' ? (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+          ) : item.status === 'failed' ? (
+            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+          ) : (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+          )}
+          <ToolIcon kind={item.toolKind} />
+          <span className="truncate font-medium text-[var(--text-primary)]">{item.title}</span>
+          {item.locations && item.locations.length > 0 && (
+            <span className="hidden truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-muted)] sm:inline-block">
+              {item.locations[0].path}
+              {item.locations[0].line ? `:${item.locations[0].line}` : ''}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <span>
+            {item.status === 'completed'
+              ? '完成'
+              : item.status === 'failed'
+              ? '失败'
+              : '执行中'}
+          </span>
+          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="space-y-2 border-t border-[var(--border-color)] bg-[var(--bg-subtle)]/60 p-3 text-xs">
+          {item.rawInput && (
+            <div>
+              <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                输入参数
+              </div>
+              <pre className="max-h-44 overflow-auto rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2 font-mono text-[11.5px] text-[var(--text-primary)]">
+                {item.rawInput}
+              </pre>
+            </div>
+          )}
+
+          {item.diffs && item.diffs.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                文件变更预览
+              </div>
+              {item.diffs.map((d, idx) => (
+                <div
+                  key={`${d.path}-${idx}`}
+                  className="overflow-hidden rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)]"
+                >
+                  <div className="border-b border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)]">
+                    {d.path}
+                  </div>
+                  <div className="max-h-52 overflow-auto p-2 font-mono text-[11.5px] leading-relaxed">
+                    {d.oldText &&
+                      d.oldText.split(/\r?\n/).slice(0, 40).map((line, li) => (
+                        <div key={`o-${li}`} className="bg-[var(--diff-del-bg)] px-1 text-[var(--diff-del-text)]">
+                          - {line}
+                        </div>
+                      ))}
+                    {d.newText &&
+                      d.newText.split(/\r?\n/).slice(0, 40).map((line, li) => (
+                        <div key={`n-${li}`} className="bg-[var(--diff-add-bg)] px-1 text-[var(--diff-add-text)]">
+                          + {line}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {item.rawOutput && (
+            <div>
+              <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                输出结果
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2 font-mono text-[11.5px] whitespace-pre-wrap text-[var(--text-secondary)]">
+                {item.rawOutput}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PlanCard({ item }: { item: Extract<TimelineItem, { kind: 'plan' }> }) {
+  const doneCount = item.entries.filter((e) => e.status === 'completed').length;
+  return (
+    <div className="my-2.5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-3">
+      <div className="mb-2 flex items-center justify-between text-xs">
+        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+          <ListChecks className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+          <span>执行计划</span>
+        </div>
+        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+          {doneCount}/{item.entries.length}
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        {item.entries.map((entry, idx) => (
+          <div key={idx} className="flex items-start gap-2 text-xs">
+            {entry.status === 'completed' ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : entry.status === 'in_progress' ? (
+              <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+            ) : (
+              <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--border-strong)]" />
+            )}
+            <span
+              className={
+                entry.status === 'completed'
+                  ? 'text-[var(--text-muted)] line-through'
+                  : 'text-[var(--text-primary)]'
+              }
+            >
+              {entry.content}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assistant' }> }) {
+  const [showThinking, setShowThinking] = useState(false);
+
+  return (
+    <div className="my-3 space-y-2">
+      {item.thinking && item.thinking.trim() && (
+        <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)]/70">
+          <button
+            type="button"
+            onClick={() => setShowThinking((v) => !v)}
+            className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Brain className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <span>思考过程</span>
+            {showThinking ? <ChevronDown className="ml-auto h-3.5 w-3.5" /> : <ChevronRight className="ml-auto h-3.5 w-3.5" />}
+          </button>
+          {showThinking && (
+            <div className="border-t border-[var(--border-color)] px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-[var(--text-secondary)]">
+              {item.thinking}
+            </div>
+          )}
+        </div>
+      )}
+
+      {item.text ? (
+        <div className="px-0.5">
+          <MarkdownContent content={item.text} />
+          {item.isStreaming && (
+            <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[var(--text-primary)] align-middle" />
+          )}
+        </div>
+      ) : item.isStreaming ? (
+        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Kiro 正在思考...</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function UserBubble({ text }: { text: string }) {
+  // Highlight leading /skill-name token like Codex
+  const slashMatch = text.match(/^(\/[a-zA-Z0-9_-]+)(\s+[\s\S]*)?$/);
+  return (
+    <div className="my-4 flex justify-end">
+      <div className="max-w-[85%] rounded-2xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+        {slashMatch ? (
+          <>
+            <span className="mr-1.5 inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]">
+              {slashMatch[1]}
+            </span>
+            <span>{slashMatch[2]?.trimStart()}</span>
+          </>
+        ) : (
+          text
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatPermissionOptionLabel(kind: string, name: string): string {
+  if (kind === 'allow_once' || /^allow\s*once$/i.test(name)) return '仅本次允许';
+  if (kind === 'allow_always' || /^allow\s*always$/i.test(name)) return '总是允许';
+  if (kind === 'reject_once' || /^reject(\s*once)?$/i.test(name) || /^deny$/i.test(name)) return '拒绝本次';
+  if (kind === 'reject_always' || /^reject\s*always$/i.test(name)) return '总是拒绝';
+  return name;
+}
+
+function PermissionApprovalCard({
+  request,
+  onResolve,
+}: {
+  request: PermissionRequest;
+  onResolve: (requestId: string, optionId: string | null) => void;
+}) {
+  return (
+    <div className="mx-auto my-3 max-w-3xl overflow-hidden rounded-xl border border-amber-500/40 bg-amber-500/5 shadow-sm">
+      <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+        <ShieldAlert className="h-4 w-4 shrink-0" />
+        <span>Kiro 请求操作权限：{request.title}</span>
+      </div>
+      <div className="space-y-2.5 p-3.5 text-xs">
+        {request.description && (
+          <p className="text-[var(--text-secondary)]">{request.description}</p>
+        )}
+        {request.rawInput && (
+          <pre className="max-h-36 overflow-auto rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 font-mono text-[11.5px] text-[var(--text-primary)]">
+            {request.rawInput}
+          </pre>
+        )}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {request.options.map((opt) => {
+            const isReject = /reject|deny|cancel/i.test(opt.kind);
+            const isPrimary = opt.kind === 'allow_once' || (!isReject && request.options[0]?.optionId === opt.optionId);
+            return (
+              <button
+                key={opt.optionId}
+                type="button"
+                onClick={() => onResolve(request.requestId, opt.optionId)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  isPrimary
+                    ? 'bg-[var(--accent-bg)] text-[var(--accent-fg)] hover:opacity-90'
+                    : isReject
+                    ? 'border border-rose-500/30 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-400'
+                    : 'border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {formatPermissionOptionLabel(opt.kind, opt.name)}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => onResolve(request.requestId, null)}
+            className="ml-auto rounded-lg px-2.5 py-1.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            取消
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const STARTER_PROMPTS = [
+  '帮我梳理当前项目的架构和核心入口文件',
+  '检查当前 Git 变更并做一次代码审查',
+  '帮我排查最近的报错并给出修复方案',
+  '为关键模块补充单元测试并运行验证',
+];
+
+export const ThreadView: React.FC = () => {
+  const {
+    projects,
+    threads,
+    timelines,
+    activeProjectId,
+    activeThreadId,
+    pendingPermissions,
+    skills,
+    kiroEnv,
+    addProjectViaPicker,
+    createThread,
+    sendPrompt,
+    resolvePermission,
+    injectComposerText,
+    refreshKiroEnv,
+    setLoginModalOpen,
+  } = useAppStore();
+
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const activeThread = threads.find((t) => t.id === activeThreadId) || null;
+  const activeProject = projects.find((p) => p.id === (activeThread?.projectId || activeProjectId)) || null;
+  const items = activeThread ? timelines[activeThread.id] || [] : [];
+  const permissions = activeThread ? pendingPermissions[activeThread.id] || [] : [];
+
+  const handleQuickLogin = () => {
+    setLoginModalOpen(true);
+  };
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [items.length, items[items.length - 1], permissions.length]);
+
+  const loginBanner =
+    kiroEnv?.installed && !kiroEnv?.authenticated ? (
+      <div className="mx-auto mb-4 flex max-w-3xl items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+        <div className="flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-500" />
+          <span>
+            已检测到 <strong>{kiroEnv.version || 'kiro-cli'}</strong>，但尚未登录 Kiro 账号。登录后即可直接对话。
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleQuickLogin()}
+            className="rounded-lg bg-[var(--accent-bg)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-fg)]"
+          >
+            一键登录
+          </button>
+          <button
+            type="button"
+            onClick={() => void refreshKiroEnv()}
+            className="rounded-lg border border-amber-500/30 px-2.5 py-1 text-[11.5px] hover:bg-amber-500/10"
+          >
+            已登录，刷新
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  if (!activeProject) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+        {loginBanner && <div className="mb-6 w-full max-w-xl text-left">{loginBanner}</div>}
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-bg)] text-lg font-bold text-[var(--accent-fg)] shadow-sm">
+          K
+        </div>
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+          欢迎使用 Kiro Code
+        </h1>
+        <p className="mt-2 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+          基于 Kiro CLI 原生 ACP 协议打造的 Codex 风格桌面工作台。支持多线程并行、Git Worktree 隔离、实时 Diff 审查与 <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono">/技能名</code> 快捷调用。
+        </p>
+        <button
+          type="button"
+          onClick={() => void addProjectViaPicker()}
+          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-bg)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)] transition hover:opacity-90"
+        >
+          <FolderOpen className="h-4 w-4" />
+          <span>打开一个本地项目开始</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (!activeThread) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+        <p className="text-sm font-medium text-[var(--text-primary)]">{activeProject.name}</p>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">{activeProject.path}</p>
+        <button
+          type="button"
+          onClick={() => void createThread(activeProject.id, 'local')}
+          className="mt-4 rounded-xl bg-[var(--accent-bg)] px-4 py-2 text-xs font-medium text-[var(--accent-fg)]"
+        >
+          新建线程
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto px-5 py-4">
+      {loginBanner}
+      {items.length === 0 ? (
+        <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center py-10 text-center">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--border-color)] bg-[var(--bg-subtle)] text-sm font-bold text-[var(--text-primary)]">
+            K
+          </div>
+          <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+            今天想在 {activeProject.name} 里完成什么？
+          </h2>
+          <p className="mt-1 font-mono text-[11.5px] text-[var(--text-muted)]">
+            {activeThread.cwd}
+          </p>
+
+          {/* Starter Prompts */}
+          <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+            {STARTER_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => void sendPrompt(activeThread.id, prompt)}
+                className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          {/* Quick Kiro Skills */}
+          {skills.length > 0 && (
+            <div className="mt-6 w-full">
+              <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <Sparkles className="h-3 w-3" />
+                <span>快捷调用 Kiro Skills（输入 / 也可随时呼出）</span>
+              </div>
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {skills.slice(0, 8).map((skill) => (
+                  <button
+                    key={skill.name}
+                    type="button"
+                    onClick={() => injectComposerText(`/${skill.name} `)}
+                    title={skill.description}
+                    className="rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  >
+                    /{skill.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mx-auto max-w-3xl pb-4">
+          {items.map((item) => {
+            if (item.kind === 'user') return <UserBubble key={item.id} text={item.text} />;
+            if (item.kind === 'assistant') return <AssistantBubble key={item.id} item={item} />;
+            if (item.kind === 'tool_call') return <ToolCallCard key={item.id} item={item} />;
+            if (item.kind === 'plan') return <PlanCard key={item.id} item={item} />;
+            return (
+              <div
+                key={item.id}
+                className={`my-2 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                  item.level === 'error'
+                    ? 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-300'
+                    : item.level === 'warning'
+                    ? 'border-amber-500/30 bg-amber-500/8 text-amber-700 dark:text-amber-300'
+                    : 'border-[var(--border-color)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-pre-wrap">{item.text}</span>
+              </div>
+            );
+          })}
+
+          {permissions.map((req) => (
+            <PermissionApprovalCard
+              key={req.requestId}
+              request={req}
+              onResolve={(id, optId) => void resolvePermission(id, optId)}
+            />
+          ))}
+
+          {activeThread.status === 'running' &&
+            permissions.length === 0 &&
+            (items.length === 0 || items[items.length - 1].kind !== 'assistant') && (
+              <div className="my-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+                <span>Kiro CLI 执行中...</span>
+              </div>
+            )}
+
+          <div ref={bottomRef} />
+        </div>
+      )}
+    </div>
+  );
+};

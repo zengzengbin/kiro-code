@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-electron/
+release/
+coverage/
+.vite/
+*.log
+*.tmp
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+~$*

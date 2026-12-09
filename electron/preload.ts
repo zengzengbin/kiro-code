@@ -1,0 +1,162 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AppSettings,
+  GitStatusSummary,
+  GitWorktreeInfo,
+  KiroAgent,
+  KiroEnvironment,
+  KiroLoginEvent,
+  KiroLoginMethod,
+  KiroModelOption,
+  KiroSkill,
+  PermissionMode,
+  PermissionRequest,
+  PersistedState,
+  Project,
+  QueuedPrompt,
+  SlashCommand,
+  TerminalEvent,
+  Thread,
+  ThreadMode,
+  ThreadStreamEvent,
+  WorkspaceFileEntry,
+} from '@shared/types';
+
+export interface KiroDesktopApi {
+  // Bootstrap & Settings
+  getInitialState: () => Promise<PersistedState>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+
+  // Kiro CLI environment & resources
+  inspectKiroEnv: (customPath?: string) => Promise<KiroEnvironment>;
+  launchKiroLogin: (method?: KiroLoginMethod) => Promise<{ started: boolean; message: string }>;
+  cancelKiroLogin: () => Promise<void>;
+  openExternalUrl: (url: string) => Promise<void>;
+  discoverResources: (projectCwd?: string) => Promise<{
+    skills: KiroSkill[];
+    agents: KiroAgent[];
+    slashCommands: SlashCommand[];
+  }>;
+
+  // Projects & Threads
+  pickProjectFolder: () => Promise<Project | null>;
+  addProjectPath: (folderPath: string) => Promise<Project>;
+  deleteProject: (projectId: string) => Promise<void>;
+  createThread: (input: {
+    projectId: string;
+    title?: string;
+    mode: ThreadMode;
+    agentName?: string;
+    permissionMode?: PermissionMode;
+  }) => Promise<Thread>;
+  updateThread: (threadId: string, patch: Partial<Thread>) => Promise<Thread | undefined>;
+  deleteThread: (threadId: string, removeWorktreeDir?: boolean) => Promise<void>;
+
+  // ACP Conversation
+  sendPrompt: (threadId: string, text: string) => Promise<{ queued: boolean }>;
+  cancelTurn: (threadId: string) => Promise<void>;
+  resetSession: (threadId: string) => Promise<void>;
+  removeQueuedPrompt: (threadId: string, promptId: string) => Promise<void>;
+  getThreadRuntimeInfo: (threadId: string) => Promise<{
+    queue: QueuedPrompt[];
+    acpCommands: SlashCommand[];
+    models: KiroModelOption[];
+    pendingPermissions: PermissionRequest[];
+  }>;
+  switchAgent: (threadId: string, agentName: string) => Promise<void>;
+  switchModel: (threadId: string, modelId: string) => Promise<void>;
+  resolvePermission: (requestId: string, optionId: string | null) => Promise<void>;
+
+  // Git & Files
+  getGitStatus: (cwd: string) => Promise<GitStatusSummary>;
+  getFileDiff: (cwd: string, filePath: string, status?: string) => Promise<string>;
+  stageFile: (cwd: string, filePath: string) => Promise<void>;
+  unstageFile: (cwd: string, filePath: string) => Promise<void>;
+  revertFile: (cwd: string, filePath: string, status?: string) => Promise<void>;
+  listWorktrees: (cwd: string) => Promise<GitWorktreeInfo[]>;
+  listDirectory: (rootDir: string, relDir?: string) => Promise<WorkspaceFileEntry[]>;
+  searchFiles: (rootDir: string, query: string) => Promise<string[]>;
+  readFilePreview: (rootDir: string, relPath: string) => Promise<{ content: string; truncated: boolean }>;
+  openPathInExplorer: (targetPath: string) => Promise<void>;
+
+  // Integrated Terminal
+  createTerminal: (cwd: string, cols?: number, rows?: number) => Promise<string>;
+  writeTerminal: (terminalId: string, data: string) => Promise<void>;
+  resizeTerminal: (terminalId: string, cols: number, rows: number) => Promise<void>;
+  disposeTerminal: (terminalId: string) => Promise<void>;
+
+  // Window controls
+  windowMinimize: () => Promise<void>;
+  windowMaximizeToggle: () => Promise<void>;
+  windowClose: () => Promise<void>;
+
+  // Event Subscriptions
+  onThreadEvent: (handler: (event: ThreadStreamEvent) => void) => () => void;
+  onTerminalEvent: (handler: (event: TerminalEvent) => void) => () => void;
+  onLoginEvent: (handler: (event: KiroLoginEvent) => void) => () => void;
+}
+
+const api: KiroDesktopApi = {
+  getInitialState: () => ipcRenderer.invoke('app:getInitialState'),
+  updateSettings: (patch) => ipcRenderer.invoke('app:updateSettings', patch),
+
+  inspectKiroEnv: (customPath) => ipcRenderer.invoke('kiro:inspectEnv', customPath),
+  launchKiroLogin: (method) => ipcRenderer.invoke('kiro:launchLogin', method),
+  cancelKiroLogin: () => ipcRenderer.invoke('kiro:cancelLogin'),
+  openExternalUrl: (url) => ipcRenderer.invoke('os:openExternal', url),
+  discoverResources: (projectCwd) => ipcRenderer.invoke('kiro:discoverResources', projectCwd),
+
+  pickProjectFolder: () => ipcRenderer.invoke('project:pickFolder'),
+  addProjectPath: (folderPath) => ipcRenderer.invoke('project:addPath', folderPath),
+  deleteProject: (projectId) => ipcRenderer.invoke('project:delete', projectId),
+  createThread: (input) => ipcRenderer.invoke('thread:create', input),
+  updateThread: (threadId, patch) => ipcRenderer.invoke('thread:update', threadId, patch),
+  deleteThread: (threadId, removeWorktreeDir) => ipcRenderer.invoke('thread:delete', threadId, removeWorktreeDir),
+
+  sendPrompt: (threadId, text) => ipcRenderer.invoke('acp:sendPrompt', threadId, text),
+  cancelTurn: (threadId) => ipcRenderer.invoke('acp:cancelTurn', threadId),
+  resetSession: (threadId) => ipcRenderer.invoke('acp:resetSession', threadId),
+  removeQueuedPrompt: (threadId, promptId) => ipcRenderer.invoke('acp:removeQueuedPrompt', threadId, promptId),
+  getThreadRuntimeInfo: (threadId) => ipcRenderer.invoke('acp:getThreadRuntimeInfo', threadId),
+  switchAgent: (threadId, agentName) => ipcRenderer.invoke('acp:switchAgent', threadId, agentName),
+  switchModel: (threadId, modelId) => ipcRenderer.invoke('acp:switchModel', threadId, modelId),
+  resolvePermission: (requestId, optionId) => ipcRenderer.invoke('acp:resolvePermission', requestId, optionId),
+
+  getGitStatus: (cwd) => ipcRenderer.invoke('git:status', cwd),
+  getFileDiff: (cwd, filePath, status) => ipcRenderer.invoke('git:diff', cwd, filePath, status),
+  stageFile: (cwd, filePath) => ipcRenderer.invoke('git:stage', cwd, filePath),
+  unstageFile: (cwd, filePath) => ipcRenderer.invoke('git:unstage', cwd, filePath),
+  revertFile: (cwd, filePath, status) => ipcRenderer.invoke('git:revert', cwd, filePath, status),
+  listWorktrees: (cwd) => ipcRenderer.invoke('git:worktrees', cwd),
+  listDirectory: (rootDir, relDir) => ipcRenderer.invoke('fs:listDirectory', rootDir, relDir),
+  searchFiles: (rootDir, query) => ipcRenderer.invoke('fs:searchFiles', rootDir, query),
+  readFilePreview: (rootDir, relPath) => ipcRenderer.invoke('fs:readFilePreview', rootDir, relPath),
+  openPathInExplorer: (targetPath) => ipcRenderer.invoke('os:openPath', targetPath),
+
+  createTerminal: (cwd, cols, rows) => ipcRenderer.invoke('term:create', cwd, cols, rows),
+  writeTerminal: (terminalId, data) => ipcRenderer.invoke('term:write', terminalId, data),
+  resizeTerminal: (terminalId, cols, rows) => ipcRenderer.invoke('term:resize', terminalId, cols, rows),
+  disposeTerminal: (terminalId) => ipcRenderer.invoke('term:dispose', terminalId),
+
+  windowMinimize: () => ipcRenderer.invoke('win:minimize'),
+  windowMaximizeToggle: () => ipcRenderer.invoke('win:maximizeToggle'),
+  windowClose: () => ipcRenderer.invoke('win:close'),
+
+  onThreadEvent: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ThreadStreamEvent) => handler(payload);
+    ipcRenderer.on('acp:event', listener);
+    return () => ipcRenderer.removeListener('acp:event', listener);
+  },
+  onTerminalEvent: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: TerminalEvent) => handler(payload);
+    ipcRenderer.on('term:event', listener);
+    return () => ipcRenderer.removeListener('term:event', listener);
+  },
+  onLoginEvent: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: KiroLoginEvent) => handler(payload);
+    ipcRenderer.on('kiro:loginEvent', listener);
+    return () => ipcRenderer.removeListener('kiro:loginEvent', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('kiroApi', api);

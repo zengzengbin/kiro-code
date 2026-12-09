@@ -1,0 +1,184 @@
+@import "tailwindcss";
+@import "highlight.js/styles/github.css";
+
+:root {
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f7f7f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f4f6;
+  --bg-hover: #eceef1;
+  --bg-active: #e6e8ec;
+  --border-color: #e5e7eb;
+  --border-strong: #d1d5db;
+  --text-primary: #111318;
+  --text-secondary: #525866;
+  --text-muted: #868c98;
+  --accent-bg: #111318;
+  --accent-fg: #ffffff;
+  --diff-add-bg: #ecfdf3;
+  --diff-add-text: #15803d;
+  --diff-del-bg: #fef2f2;
+  --diff-del-text: #b91c1c;
+  --diff-hunk-bg: #f3f6fb;
+  --diff-hunk-text: #3b5b92;
+}
+
+.dark {
+  --bg-canvas: #0e0f12;
+  --bg-sidebar: #141519;
+  --bg-surface: #181a20;
+  --bg-subtle: #1e2028;
+  --bg-hover: #232630;
+  --bg-active: #2a2e3a;
+  --border-color: #262934;
+  --border-strong: #363a48;
+  --text-primary: #f3f4f6;
+  --text-secondary: #a1a7b3;
+  --text-muted: #6c7280;
+  --accent-bg: #f3f4f6;
+  --accent-fg: #0e0f12;
+  --diff-add-bg: rgba(22, 163, 74, 0.14);
+  --diff-add-text: #4ade80;
+  --diff-del-bg: rgba(220, 38, 38, 0.15);
+  --diff-del-text: #f87171;
+  --diff-hunk-bg: rgba(59, 130, 246, 0.1);
+  --diff-hunk-text: #93c5fd;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Inter, sans-serif;
+}
+
+/* Frameless window drag region */
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Refined scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 140, 152, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 140, 152, 0.5);
+}
+
+/* Dark mode highlight.js tweaks */
+.dark .hljs {
+  background: transparent !important;
+  color: #e5e7eb;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag {
+  color: #c084fc;
+}
+.dark .hljs-string,
+.dark .hljs-attr {
+  color: #86efac;
+}
+.dark .hljs-number,
+.dark .hljs-literal {
+  color: #fdba74;
+}
+.dark .hljs-title,
+.dark .hljs-function {
+  color: #93c5fd;
+}
+.dark .hljs-comment {
+  color: #6b7280;
+}
+
+/* Markdown prose polish */
+.codex-markdown {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+.codex-markdown p {
+  margin: 0.45em 0;
+}
+.codex-markdown p:first-child {
+  margin-top: 0;
+}
+.codex-markdown p:last-child {
+  margin-bottom: 0;
+}
+.codex-markdown ul,
+.codex-markdown ol {
+  margin: 0.45em 0;
+  padding-left: 1.4em;
+}
+.codex-markdown ul {
+  list-style-type: disc;
+}
+.codex-markdown ol {
+  list-style-type: decimal;
+}
+.codex-markdown li {
+  margin: 0.2em 0;
+}
+.codex-markdown h1,
+.codex-markdown h2,
+.codex-markdown h3 {
+  font-weight: 600;
+  margin: 0.85em 0 0.35em;
+  line-height: 1.35;
+}
+.codex-markdown h1 {
+  font-size: 1.25em;
+}
+.codex-markdown h2 {
+  font-size: 1.12em;
+}
+.codex-markdown h3 {
+  font-size: 1.02em;
+}
+.codex-markdown blockquote {
+  margin: 0.5em 0;
+  padding-left: 0.85em;
+  border-left: 2.5px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.codex-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65em 0;
+  font-size: 13px;
+}
+.codex-markdown th,
+.codex-markdown td {
+  border: 1px solid var(--border-color);
+  padding: 6px 10px;
+  text-align: left;
+}
+.codex-markdown th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+.codex-markdown a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dark .codex-markdown a {
+  color: #60a5fa;
+}
