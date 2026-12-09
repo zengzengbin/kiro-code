@@ -167,11 +167,31 @@ export interface PlanEntry {
   status: 'pending' | 'in_progress' | 'completed';
 }
 
+/** Pending image pasted/dropped/picked in renderer before saving to appData */
+export interface ImageAttachmentInput {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Raw base64 payload (without data:...;base64, prefix) */
+  dataBase64: string;
+  sizeBytes?: number;
+}
+
+/** Persisted image attachment saved under userData/kiro-code-data/attachments/<threadId>/ */
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  filePath: string;
+  sizeBytes: number;
+}
+
 export type TimelineItem =
   | {
       id: string;
       kind: 'user';
       text: string;
+      images?: ImageAttachment[];
       createdAt: number;
     }
   | {
@@ -248,6 +268,7 @@ export interface QueuedPrompt {
   id: string;
   threadId: string;
   text: string;
+  images?: ImageAttachment[];
   createdAt: number;
 }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AcpProcessClient } from '../electron/acp/client';
+import { AcpProcessClient, buildAcpPromptBlocks } from '../electron/acp/client';
 
 describe('AcpProcessClient (NDJSON JSON-RPC 2.0 over stdio)', () => {
   it('handles initialize, session/new, streaming updates, fs/read_text_file, and session/request_permission', async () => {
@@ -206,5 +206,24 @@ rl.on('line', (line) => {
       await new Promise((r) => setTimeout(r, 100));
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
+  });
+
+  it('builds native ACP image blocks when supported and falls back to file path notes otherwise', () => {
+    const img = {
+      dataBase64: 'iVBORw0KGgo=',
+      mimeType: 'image/png',
+      filePath: 'C:\\Users\\demo\\AppData\\Roaming\\kiro-code-gui\\kiro-code-data\\attachments\\t1\\a.png',
+    };
+    expect(buildAcpPromptBlocks('请分析截图', [img], true)).toEqual([
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+      { type: 'text', text: '请分析截图' },
+    ]);
+    expect(buildAcpPromptBlocks('', [img], true)).toEqual([
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+      { type: 'text', text: '请查看我发送的图片。' },
+    ]);
+    expect(buildAcpPromptBlocks('帮我看下', [img], false)).toEqual([
+      { type: 'text', text: `帮我看下\n[附带图片: ${img.filePath}]` },
+    ]);
   });
 });

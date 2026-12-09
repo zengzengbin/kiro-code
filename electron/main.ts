@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from 'electron';
-import type { AppSettings, BonusCreditPool, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, session, shell, Tray } from 'electron';
+import type { AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
   createWorktree,
@@ -32,6 +33,19 @@ let store: AppStore;
 let acpManager: AcpSessionManager;
 let terminalManager: TerminalManager;
 let activeLoginProc: ChildProcess | null = null;
+
+// Register privileged custom protocol for safely serving saved image attachments
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'kiro-attachment',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 // Enforce single instance so double-clicking the desktop shortcut never spawns duplicate apps
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -407,6 +421,7 @@ function createWindow(): void {
     minHeight: Math.min(600, workH),
     frame: false,
     thickFrame: true,
+    autoHideMenuBar: true,
     backgroundColor: darkTheme ? '#111215' : '#ffffff',
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
@@ -429,9 +444,36 @@ function createWindow(): void {
     void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  mainWindow.setMenuBarVisibility(false);
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // Native right-click Edit context menu (Cut / Copy / Paste / Select All) for inputs & text selections
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const hasSelection = Boolean(params.selectionText && params.selectionText.trim().length > 0);
+    if (params.isEditable) {
+      const hasClipboardImage = !clipboard.readImage().isEmpty();
+      const canPaste = params.editFlags.canPaste || hasClipboardImage;
+      const menu = Menu.buildFromTemplate([
+        { label: '撤销', role: 'undo', enabled: params.editFlags.canUndo },
+        { label: '重做', role: 'redo', enabled: params.editFlags.canRedo },
+        { type: 'separator' },
+        { label: '剪切', role: 'cut', enabled: params.editFlags.canCut },
+        { label: '复制', role: 'copy', enabled: params.editFlags.canCopy },
+        { label: '粘贴', role: 'paste', enabled: canPaste },
+        { type: 'separator' },
+        { label: '全选', role: 'selectAll', enabled: params.editFlags.canSelectAll },
+      ]);
+      menu.popup({ window: mainWindow ?? undefined });
+      return;
+    }
+    if (hasSelection) {
+      const menu = Menu.buildFromTemplate([{ label: '复制', role: 'copy' }]);
+      menu.popup({ window: mainWindow ?? undefined });
+    }
   });
 
   // Clicking top-right Close silently hides to system tray; real quit is from Tray menu
@@ -709,8 +751,8 @@ function registerIpcHandlers(): void {
   });
 
   // ACP
-  ipcMain.handle('acp:sendPrompt', (_e, threadId: string, text: string) =>
-    acpManager.sendPrompt(threadId, text)
+  ipcMain.handle('acp:sendPrompt', (_e, threadId: string, text: string, images?: ImageAttachmentInput[]) =>
+    acpManager.sendPrompt(threadId, text, images)
   );
   ipcMain.handle('acp:cancelTurn', (_e, threadId: string) => {
     acpManager.cancelTurn(threadId);
@@ -826,6 +868,45 @@ if (gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     store = new AppStore();
+
+    // Hidden application menu with standard Edit roles so Ctrl+C / Ctrl+V / Ctrl+X / Ctrl+A / Ctrl+Z work reliably everywhere
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: '编辑',
+          submenu: [
+            { role: 'undo', label: '撤销' },
+            { role: 'redo', label: '重做' },
+            { type: 'separator' },
+            { role: 'cut', label: '剪切' },
+            { role: 'copy', label: '复制' },
+            { role: 'paste', label: '粘贴' },
+            { role: 'pasteAndMatchStyle', label: '粘贴并匹配样式' },
+            { role: 'delete', label: '删除' },
+            { type: 'separator' },
+            { role: 'selectAll', label: '全选' },
+          ],
+        },
+      ])
+    );
+
+    // Safe read-only protocol to serve image attachments persisted inside userData/kiro-code-data/attachments
+    protocol.handle('kiro-attachment', (request) => {
+      try {
+        const parsed = new URL(request.url);
+        const rawPath = parsed.searchParams.get('p');
+        if (!rawPath) return new Response('Missing path', { status: 400 });
+        const attachmentsRoot = path.resolve(store.getAttachmentsDir());
+        const targetPath = path.resolve(rawPath);
+        const rel = path.relative(attachmentsRoot, targetPath);
+        if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(targetPath)) {
+          return new Response('Not found', { status: 404 });
+        }
+        return net.fetch(pathToFileURL(targetPath).toString());
+      } catch {
+        return new Response('Bad request', { status: 400 });
+      }
+    });
     // Auto-archive stale inactive threads on startup according to user retention setting (7/14/30 days)
     store.runAutoArchive(store.getSettings().autoArchiveDays);
     acpManager = new AcpSessionManager(store, (ev) => {

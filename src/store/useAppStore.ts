@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CleanupResult,
   GitStatusSummary,
+  ImageAttachmentInput,
   KiroAgent,
   KiroEnvironment,
   KiroModelOption,
@@ -102,7 +103,7 @@ interface AppStoreState {
     olderThanDays?: number;
   }) => Promise<CleanupResult>;
 
-  sendPrompt: (threadId: string, text: string) => Promise<void>;
+  sendPrompt: (threadId: string, text: string, images?: ImageAttachmentInput[]) => Promise<void>;
   cancelTurn: (threadId: string) => Promise<void>;
   resetSession: (threadId: string) => Promise<void>;
   removeQueuedPrompt: (threadId: string, promptId: string) => Promise<void>;
@@ -572,12 +573,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return res;
   },
 
-  sendPrompt: async (threadId, text) => {
+  sendPrompt: async (threadId, text, images) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    const hasImages = Boolean(images && images.length > 0);
+    if (!trimmed && !hasImages) return;
 
-    // Handle GUI built-in slash commands locally
-    if (trimmed === '/clear') {
+    // Handle GUI built-in slash commands locally (only when no image attachments)
+    if (!hasImages && trimmed === '/clear') {
       await get().resetSession(threadId);
       get().showToast('已重置当前会话');
       return;
@@ -628,14 +630,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       (thread.title === '新会话' || thread.title === '新线程') &&
       !thread.titleLocked
     ) {
-      const autoTitle = trimmed.replace(/\s+/g, ' ').slice(0, 24);
+      const autoTitle = trimmed
+        ? trimmed.replace(/\s+/g, ' ').slice(0, 24)
+        : (images && images.length > 1 ? `图片分析 (${images.length}张)` : images?.[0]?.name || '图片分析').slice(0, 24);
       set((s) => ({
         threads: s.threads.map((t) => (t.id === threadId ? { ...t, title: autoTitle } : t)),
       }));
     }
 
     try {
-      const res = await window.kiroApi.sendPrompt(threadId, trimmed);
+      const res = await window.kiroApi.sendPrompt(threadId, trimmed, hasImages ? images : undefined);
       if (res.queued) {
         get().showToast('已加入发送队列，当前轮次完成后自动执行');
       }

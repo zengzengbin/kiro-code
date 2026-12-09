@@ -56,6 +56,53 @@ const REPLAYED_HISTORY_UPDATES = new Set([
   'plan',
 ]);
 
+export interface AcpPromptImage {
+  dataBase64: string;
+  mimeType: string;
+  filePath?: string;
+  name?: string;
+}
+
+/** Build ACP session/prompt content blocks, using native image blocks when supported and falling back to file paths otherwise. */
+export function buildAcpPromptBlocks(
+  text: string,
+  images?: AcpPromptImage[],
+  supportsImage = true
+): Array<Record<string, unknown>> {
+  const blocks: Array<Record<string, unknown>> = [];
+  const fallbackNotes: string[] = [];
+
+  if (images && images.length > 0) {
+    for (const img of images) {
+      if (supportsImage && img.dataBase64) {
+        blocks.push({
+          type: 'image',
+          data: img.dataBase64,
+          mimeType: img.mimeType || 'image/png',
+        });
+      } else if (img.filePath) {
+        fallbackNotes.push(`[附带图片: ${img.filePath}]`);
+      }
+    }
+  }
+
+  const trimmed = text.trim();
+  const combinedText = [trimmed, ...fallbackNotes].filter(Boolean).join('\n');
+  if (combinedText) {
+    blocks.push({
+      type: 'text',
+      text: combinedText,
+    });
+  } else if (blocks.length > 0) {
+    blocks.push({
+      type: 'text',
+      text: '请查看我发送的图片。',
+    });
+  }
+
+  return blocks;
+}
+
 export class AcpProcessClient {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
@@ -75,6 +122,7 @@ export class AcpProcessClient {
   public sessionId: string | null = null;
   public initializeResult: Record<string, unknown> | null = null;
   public sessionNewResult: Record<string, unknown> | null = null;
+  public supportsImagePrompt = false;
 
   constructor(options: {
     binaryPath: string;
@@ -170,7 +218,10 @@ export class AcpProcessClient {
     this.initializeResult = initRes;
 
     // Step 2a: Resume the previous session when the agent supports it (context survives respawn/restart)
-    const caps = initRes?.agentCapabilities as { loadSession?: boolean } | undefined;
+    const caps = initRes?.agentCapabilities as
+      | { loadSession?: boolean; promptCapabilities?: { image?: boolean } }
+      | undefined;
+    this.supportsImagePrompt = Boolean(caps?.promptCapabilities?.image);
     const resumeId = this.resumeSessionId;
     this.resumeSessionId = undefined;
     if (resumeId && caps?.loadSession) {
@@ -204,18 +255,14 @@ export class AcpProcessClient {
     }
   }
 
-  async prompt(text: string): Promise<Record<string, unknown>> {
+  async prompt(text: string, images?: AcpPromptImage[]): Promise<Record<string, unknown>> {
     if (!this.isAlive || !this.sessionId) {
       await this.start();
     }
+    const promptBlocks = buildAcpPromptBlocks(text, images, this.supportsImagePrompt);
     const res = await this.sendRequest('session/prompt', {
       sessionId: this.sessionId,
-      prompt: [
-        {
-          type: 'text',
-          text,
-        },
-      ],
+      prompt: promptBlocks,
     });
     return (res || {}) as Record<string, unknown>;
   }

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Cpu,
   Gauge,
+  ImagePlus,
   ListOrdered,
   Minimize2,
   Shield,
@@ -13,8 +14,129 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { KiroModelOption, PermissionMode, SlashCommand } from '@shared/types';
+import type { ImageAttachmentInput, KiroModelOption, PermissionMode, SlashCommand } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+
+const MAX_IMAGES_PER_PROMPT = 6;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+interface PendingImage extends ImageAttachmentInput {
+  previewUrl: string;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function extractClipboardImageFiles(clipboardData: DataTransfer | null): File[] {
+  if (!clipboardData) return [];
+  const files: File[] = [];
+  const seen = new Set<string>();
+  const pushIfImage = (f: File | null) => {
+    if (!f) return;
+    const isImg = f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name);
+    if (!isImg) return;
+    const key = `${f.name}:${f.size}:${f.type}:${f.lastModified}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(f);
+  };
+  if (clipboardData.items) {
+    for (let i = 0; i < clipboardData.items.length; i += 1) {
+      const item = clipboardData.items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        pushIfImage(item.getAsFile());
+      }
+    }
+  }
+  if (clipboardData.files) {
+    for (let i = 0; i < clipboardData.files.length; i += 1) {
+      pushIfImage(clipboardData.files[i]);
+    }
+  }
+  return files;
+}
+
+async function readImageFilesToPending(
+  files: File[],
+  currentCount: number,
+  onWarn: (msg: string) => void
+): Promise<PendingImage[]> {
+  const imageFiles = files.filter(
+    (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)
+  );
+  if (imageFiles.length === 0) return [];
+  const slots = MAX_IMAGES_PER_PROMPT - currentCount;
+  if (slots <= 0) {
+    onWarn(`单次最多附加 ${MAX_IMAGES_PER_PROMPT} 张图片`);
+    return [];
+  }
+  const accepted = imageFiles.slice(0, slots);
+  if (imageFiles.length > slots) {
+    onWarn(`单次最多附加 ${MAX_IMAGES_PER_PROMPT} 张图片，已保留前 ${slots} 张`);
+  }
+  const results: PendingImage[] = [];
+  for (const file of accepted) {
+    if (file.size > MAX_IMAGE_BYTES) {
+      onWarn(`图片「${file.name || '剪贴板图片'}」超过 10MB 限制，已跳过`);
+      continue;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx < 0) continue;
+      const mimeMatch = dataUrl.slice(0, commaIdx).match(/^data:([^;]+);base64$/i);
+      const mimeType = file.type || mimeMatch?.[1] || 'image/png';
+      const dataBase64 = dataUrl.slice(commaIdx + 1);
+      const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+      const name = file.name && file.name !== 'image.png' ? file.name : `screenshot-${Date.now()}.${ext}`;
+      results.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        mimeType,
+        dataBase64,
+        sizeBytes: file.size,
+        previewUrl: dataUrl,
+      });
+    } catch {
+      onWarn(`读取图片「${file.name || '剪贴板图片'}」失败`);
+    }
+  }
+  return results;
+}
+
+const ImagePreviewStrip: React.FC<{
+  images: PendingImage[];
+  onRemove: (id: string) => void;
+}> = ({ images, onRemove }) => {
+  if (images.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 pb-1">
+      {images.map((img) => (
+        <div
+          key={img.id}
+          title={`${img.name}${img.sizeBytes ? ` (${Math.max(1, Math.round(img.sizeBytes / 1024))} KB)` : ''}`}
+          className="group relative h-14 w-14 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] shadow-2xs"
+        >
+          <img src={img.previewUrl} alt={img.name} className="h-full w-full object-cover" />
+          <button
+            type="button"
+            onClick={() => onRemove(img.id)}
+            title="移除图片"
+            className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/65 text-white opacity-90 transition hover:bg-rose-500"
+          >
+            <X className="h-2.5 w-2.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 const DEFAULT_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -214,8 +336,18 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
       ? settings.defaultEffortLevel
       : selectedModel?.defaultEffortLevel || effortOptions[0];
   const [text, setText] = useState('');
+  const [images, setImages] = useState<PendingImage[]>([]);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const appendImageFiles = async (files: File[]) => {
+    const added = await readImageFilesToPending(files, images.length, (m) => showToast(m, 'error'));
+    if (added.length > 0) {
+      setImages((prev) => [...prev, ...added].slice(0, MAX_IMAGES_PER_PROMPT));
+    }
+  };
 
   // Skills / steering only: GUI built-ins (/clear, /diff…) need an existing thread
   const localSlashCommands = useAppStore((s) => s.localSlashCommands);
@@ -265,14 +397,27 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
 
   const handleSubmit = async () => {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if ((!trimmed && images.length === 0) || busy) return;
+    const payloadImages: ImageAttachmentInput[] | undefined =
+      images.length > 0
+        ? images.map(({ id, name, mimeType, dataBase64, sizeBytes }) => ({
+            id,
+            name,
+            mimeType,
+            dataBase64,
+            sizeBytes,
+          }))
+        : undefined;
+    const prevImages = images;
     setBusy(true);
     setText('');
+    setImages([]);
     try {
       const thread = await createThread(projectId, 'local');
-      await sendPrompt(thread.id, trimmed);
+      await sendPrompt(thread.id, trimmed, payloadImages);
     } catch (err) {
       setText(trimmed);
+      setImages(prevImages);
       showToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setBusy(false);
@@ -283,8 +428,35 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
     <div className="shrink-0 px-6 sm:px-10 pb-5 pt-1.5">
       <div
         style={{ boxShadow: 'var(--shadow-composer)' }}
-        className="apple-glass relative mx-auto max-w-[760px] rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)]"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setIsDraggingImage(true);
+          }
+        }}
+        onDragLeave={() => setIsDraggingImage(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingImage(false);
+          const dropped = Array.from(e.dataTransfer.files || []);
+          if (dropped.length > 0) void appendImageFiles(dropped);
+        }}
+        className={`apple-glass relative mx-auto max-w-[760px] rounded-[20px] border bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)] ${
+          isDraggingImage ? 'border-[var(--accent-tint)] ring-2 ring-[var(--accent-tint)]/20' : 'border-[var(--border-color)]'
+        }`}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            const picked = Array.from(e.target.files || []);
+            e.target.value = '';
+            if (picked.length > 0) void appendImageFiles(picked);
+          }}
+        />
         {filteredSlash.length > 0 && (
           <SlashPopover
             items={filteredSlash}
@@ -293,12 +465,21 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
             onPick={applySlashCommand}
           />
         )}
+        <ImagePreviewStrip images={images} onRemove={(id) => setImages((prev) => prev.filter((x) => x.id !== id))} />
         <textarea
           ref={textareaRef}
           rows={2}
           value={text}
           disabled={busy}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const imgFiles = extractClipboardImageFiles(e.clipboardData);
+            if (imgFiles.length > 0) {
+              const hasText = Boolean(e.clipboardData?.getData('text/plain'));
+              if (!hasText) e.preventDefault();
+              void appendImageFiles(imgFiles);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (filteredSlash.length > 0) {
@@ -324,12 +505,22 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
               void handleSubmit();
             }
           }}
-          placeholder="描述要完成的任务，输入 / 调用技能，发送后自动新建会话…"
+          placeholder="描述要完成的任务，输入 / 调用技能，支持粘贴或拖入图片…"
           className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-0.5">
           {/* New-thread defaults: remembered from the last choice */}
           <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="添加图片（也支持 Ctrl+V 粘贴截图或拖入图片）"
+              className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">图片</span>
+            </button>
+            <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
             <label
               className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--bg-subtle)]/80 px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               title={`新会话使用的模型：${selectedModel ? formatModelLabel(selectedModel) : ''}`}
@@ -387,7 +578,7 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
           </div>
           <button
             type="button"
-            disabled={!text.trim() || busy}
+            disabled={(!text.trim() && images.length === 0) || busy}
             onClick={() => void handleSubmit()}
             title="发送 (Enter)"
             className="apple-press flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
@@ -427,6 +618,8 @@ export const Composer: React.FC = () => {
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
   const [text, setText] = useState('');
+  const [images, setImages] = useState<PendingImage[]>([]);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionFiles, setMentionFiles] = useState<string[]>([]);
@@ -436,8 +629,20 @@ export const Composer: React.FC = () => {
   const [customCtxInputK, setCustomCtxInputK] = useState('');
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const ctxBtnRef = useRef<HTMLButtonElement>(null);
   const ctxPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setImages([]);
+  }, [activeThreadId]);
+
+  const appendImageFiles = async (files: File[]) => {
+    const added = await readImageFilesToPending(files, images.length, (m) => showToast(m, 'error'));
+    if (added.length > 0) {
+      setImages((prev) => [...prev, ...added].slice(0, MAX_IMAGES_PER_PROMPT));
+    }
+  };
 
   // Recalculate fixed viewport-safe popover coordinates so it is NEVER clipped by sidebars
   const updateCtxPopoverPos = () => {
@@ -614,9 +819,20 @@ export const Composer: React.FC = () => {
 
   const handleSubmit = () => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed && images.length === 0) return;
+    const payloadImages: ImageAttachmentInput[] | undefined =
+      images.length > 0
+        ? images.map(({ id, name, mimeType, dataBase64, sizeBytes }) => ({
+            id,
+            name,
+            mimeType,
+            dataBase64,
+            sizeBytes,
+          }))
+        : undefined;
     setText('');
-    void sendPrompt(activeThread.id, trimmed);
+    setImages([]);
+    void sendPrompt(activeThread.id, trimmed, payloadImages);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -729,7 +945,12 @@ export const Composer: React.FC = () => {
                 <div key={q.id} className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="font-mono text-[10.5px] text-[var(--text-muted)]">#{idx + 1}</span>
-                    <span className="truncate text-[var(--text-primary)]">{q.text}</span>
+                    {q.images && q.images.length > 0 && (
+                      <span className="shrink-0 rounded bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                        {q.images.length} 张图
+                      </span>
+                    )}
+                    <span className="truncate text-[var(--text-primary)]">{q.text || '（仅图片）'}</span>
                   </div>
                   <button
                     type="button"
@@ -748,18 +969,54 @@ export const Composer: React.FC = () => {
         {/* Main Floating Apple Composer Card */}
         <div
           style={{ boxShadow: 'var(--shadow-composer)' }}
-          className="apple-glass rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)]"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setIsDraggingImage(true);
+            }
+          }}
+          onDragLeave={() => setIsDraggingImage(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingImage(false);
+            const dropped = Array.from(e.dataTransfer.files || []);
+            if (dropped.length > 0) void appendImageFiles(dropped);
+          }}
+          className={`apple-glass rounded-[20px] border bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)] ${
+            isDraggingImage ? 'border-[var(--accent-tint)] ring-2 ring-[var(--accent-tint)]/20' : 'border-[var(--border-color)]'
+          }`}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (picked.length > 0) void appendImageFiles(picked);
+            }}
+          />
+          <ImagePreviewStrip images={images} onRemove={(id) => setImages((prev) => prev.filter((x) => x.id !== id))} />
           <textarea
             ref={textareaRef}
             rows={2}
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const imgFiles = extractClipboardImageFiles(e.clipboardData);
+              if (imgFiles.length > 0) {
+                const hasText = Boolean(e.clipboardData?.getData('text/plain'));
+                if (!hasText) e.preventDefault();
+                void appendImageFiles(imgFiles);
+              }
+            }}
             onKeyDown={handleKeyDown}
             placeholder={
               isRunning
                 ? 'Kiro 正在执行，继续输入可加入发送队列…'
-                : '向 Kiro 下达开发指令… 输入 / 调用技能，输入 @ 引用文件'
+                : '向 Kiro 下达开发指令… 输入 / 调用技能、@ 引用文件，或粘贴/拖入图片'
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -792,6 +1049,16 @@ export const Composer: React.FC = () => {
               >
                 <AtSign className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">文件</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="添加图片（也支持 Ctrl+V 粘贴截图或拖入图片）"
+                className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">图片</span>
               </button>
 
               <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
@@ -1115,7 +1382,7 @@ export const Composer: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!text.trim()}
+                disabled={!text.trim() && images.length === 0}
                 onClick={handleSubmit}
                 title={isRunning ? '加入发送队列' : '发送 (Enter)'}
                 className={`apple-press flex h-7 items-center justify-center gap-1 rounded-full bg-[var(--accent-bg)] text-xs font-medium text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30 ${

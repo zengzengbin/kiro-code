@@ -4,6 +4,7 @@ import type {
   CleanupResult,
   GitStatusSummary,
   GitWorktreeInfo,
+  ImageAttachmentInput,
   KiroAgent,
   KiroEnvironment,
   KiroLoginEvent,
@@ -60,7 +61,7 @@ export interface KiroDesktopApi {
   deleteThread: (threadId: string, removeWorktreeDir?: boolean) => Promise<void>;
 
   // ACP Conversation
-  sendPrompt: (threadId: string, text: string) => Promise<{ queued: boolean }>;
+  sendPrompt: (threadId: string, text: string, images?: ImageAttachmentInput[]) => Promise<{ queued: boolean }>;
   cancelTurn: (threadId: string) => Promise<void>;
   resetSession: (threadId: string) => Promise<void>;
   removeQueuedPrompt: (threadId: string, promptId: string) => Promise<void>;
@@ -146,7 +147,7 @@ const api: KiroDesktopApi = {
   restoreThread: (threadId) => ipcRenderer.invoke('thread:restore', threadId),
   deleteThread: (threadId, removeWorktreeDir) => ipcRenderer.invoke('thread:delete', threadId, removeWorktreeDir),
 
-  sendPrompt: (threadId, text) => ipcRenderer.invoke('acp:sendPrompt', threadId, text),
+  sendPrompt: (threadId, text, images) => ipcRenderer.invoke('acp:sendPrompt', threadId, text, images),
   cancelTurn: (threadId) => ipcRenderer.invoke('acp:cancelTurn', threadId),
   resetSession: (threadId) => ipcRenderer.invoke('acp:resetSession', threadId),
   removeQueuedPrompt: (threadId, promptId) => ipcRenderer.invoke('acp:removeQueuedPrompt', threadId, promptId),

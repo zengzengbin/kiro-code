@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type {
+  ImageAttachment,
+  ImageAttachmentInput,
   KiroModelOption,
   PermissionOption,
   PermissionRequest,
@@ -21,7 +24,7 @@ import {
   isAllowedClaude55Model,
 } from '../kiro/discovery';
 import type { AppStore } from '../storage/store';
-import { AcpProcessClient } from './client';
+import { AcpProcessClient, type AcpPromptImage } from './client';
 import { parseKiroContextUsageUpdate } from './contextUsage';
 import { isCompliantTitle, isMeaningfulForTitle, SessionTitleGenerator } from './titleGenerator';
 
@@ -372,24 +375,35 @@ export class AcpSessionManager {
     return runtime;
   }
 
-  async sendPrompt(threadId: string, rawText: string): Promise<{ queued: boolean }> {
+  async sendPrompt(
+    threadId: string,
+    rawText: string,
+    imageInputs?: ImageAttachmentInput[]
+  ): Promise<{ queued: boolean }> {
     const text = rawText.trim();
-    if (!text) return { queued: false };
     const thread = this.store.getThread(threadId);
     if (!thread) throw new Error('会话不存在');
+
+    const savedImages =
+      imageInputs && imageInputs.length > 0 ? this.store.saveThreadAttachments(threadId, imageInputs) : [];
+    if (!text && savedImages.length === 0) return { queued: false };
 
     // Immediate short placeholder on first message so sidebar isn't blank while background auto-title runs
     const isDefaultTitle =
       thread.title === '新会话' || thread.title === '新线程' || thread.title === 'New Thread';
     const timeline = this.store.getTimeline(threadId);
     if (timeline.filter((i) => i.kind === 'user').length === 0 && isDefaultTitle && !thread.titleLocked) {
-      const placeholder = text.replace(/\s+/g, ' ').slice(0, 24);
+      const placeholder = text
+        ? text.replace(/\s+/g, ' ').slice(0, 24)
+        : (savedImages.length > 1 ? `图片分析 (${savedImages.length}张)` : savedImages[0]?.name || '图片分析').slice(0, 24);
       this.store.updateThread(threadId, { title: placeholder });
       this.emit({ threadId, type: 'title_updated', payload: { title: placeholder, autoTitled: false } });
     }
 
     // Trigger background semantic auto-naming (agy-title style, isolated 0.05x/0.06x model, effort=low)
-    this.maybeScheduleAutoTitle(threadId, text);
+    if (text) {
+      this.maybeScheduleAutoTitle(threadId, text);
+    }
 
     const existing = this.runtimes.get(threadId);
     if (existing?.running) {
@@ -397,6 +411,7 @@ export class AcpSessionManager {
         id: crypto.randomUUID(),
         threadId,
         text,
+        ...(savedImages.length > 0 ? { images: savedImages } : {}),
         createdAt: Date.now(),
       };
       existing.queue.push(queuedItem);
@@ -404,7 +419,7 @@ export class AcpSessionManager {
       return { queued: true };
     }
 
-    void this.executePromptTurn(threadId, text);
+    void this.executePromptTurn(threadId, text, savedImages);
     return { queued: false };
   }
 
@@ -784,7 +799,7 @@ export class AcpSessionManager {
     }
   }
 
-  private async executePromptTurn(threadId: string, text: string): Promise<void> {
+  private async executePromptTurn(threadId: string, text: string, images?: ImageAttachment[]): Promise<void> {
     const thread = this.store.getThread(threadId);
     if (!thread) return;
 
@@ -792,6 +807,7 @@ export class AcpSessionManager {
       id: crypto.randomUUID(),
       kind: 'user',
       text,
+      ...(images && images.length > 0 ? { images } : {}),
       createdAt: Date.now(),
     };
     this.store.upsertTimelineItem(threadId, userItem);
@@ -822,7 +838,25 @@ export class AcpSessionManager {
     runtime.lastActivityAt = Date.now();
 
     try {
-      await runtime.client.prompt(text);
+      const imagePayloads: AcpPromptImage[] = [];
+      if (images && images.length > 0) {
+        for (const img of images) {
+          try {
+            if (fs.existsSync(img.filePath)) {
+              const dataBase64 = fs.readFileSync(img.filePath).toString('base64');
+              imagePayloads.push({
+                dataBase64,
+                mimeType: img.mimeType,
+                filePath: img.filePath,
+                name: img.name,
+              });
+            }
+          } catch {
+            // Skip unreadable image file gracefully
+          }
+        }
+      }
+      await runtime.client.prompt(text, imagePayloads.length > 0 ? imagePayloads : undefined);
       this.finalizeActiveAssistant(threadId);
       runtime.running = false;
       runtime.lastActivityAt = Date.now();
@@ -850,7 +884,7 @@ export class AcpSessionManager {
     if (latestRt && !latestRt.running && latestRt.queue.length > 0) {
       const next = latestRt.queue.shift()!;
       this.emitQueue(threadId, [...latestRt.queue]);
-      void this.executePromptTurn(threadId, next.text);
+      void this.executePromptTurn(threadId, next.text, next.images);
     }
   }
 

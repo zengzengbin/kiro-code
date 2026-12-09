@@ -20,9 +20,10 @@ import {
   Sparkles,
   Terminal as TerminalIcon,
   Wrench,
+  X,
   XCircle,
 } from 'lucide-react';
-import type { PermissionRequest, TimelineItem } from '@shared/types';
+import type { ImageAttachment, PermissionRequest, TimelineItem } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { MarkdownContent } from '@/utils/markdown';
 import {
@@ -410,23 +411,99 @@ function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assist
   );
 }
 
-function UserBubble({ text }: { text: string }) {
+function toAttachmentUrl(filePath: string): string {
+  return `kiro-attachment://local?p=${encodeURIComponent(filePath)}`;
+}
+
+function UserBubble({ text, images }: { text: string; images?: ImageAttachment[] }) {
+  const [lightboxImg, setLightboxImg] = useState<ImageAttachment | null>(null);
   // Highlight leading /skill-name token like Codex
   const slashMatch = text.match(/^(\/[a-zA-Z0-9_-]+)(\s+[\s\S]*)?$/);
+
+  useEffect(() => {
+    if (!lightboxImg) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxImg(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxImg]);
+
   return (
     <div className="my-5 flex justify-end">
       <div className="max-w-[84%] rounded-[20px] border border-[var(--border-color)] bg-[var(--bg-subtle)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap shadow-2xs">
-        {slashMatch ? (
-          <>
-            <span className="mr-1.5 inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]">
-              {slashMatch[1]}
-            </span>
-            <span>{slashMatch[2]?.trimStart()}</span>
-          </>
-        ) : (
-          text
+        {images && images.length > 0 && (
+          <div className={`flex flex-wrap gap-2 ${text ? 'mb-2' : ''}`}>
+            {images.map((img) => (
+              <button
+                key={img.id}
+                type="button"
+                onClick={() => setLightboxImg(img)}
+                title={`点击查看大图 · ${img.name}`}
+                className="group relative overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] transition hover:border-[var(--border-strong)]"
+              >
+                <img
+                  src={toAttachmentUrl(img.filePath)}
+                  alt={img.name}
+                  className="max-h-40 max-w-[200px] object-cover transition group-hover:opacity-95"
+                />
+              </button>
+            ))}
+          </div>
         )}
+        {text ? (
+          slashMatch ? (
+            <>
+              <span className="mr-1.5 inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]">
+                {slashMatch[1]}
+              </span>
+              <span>{slashMatch[2]?.trimStart()}</span>
+            </>
+          ) : (
+            text
+          )
+        ) : null}
       </div>
+
+      {lightboxImg && (
+        <div
+          className="apple-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
+          onClick={() => setLightboxImg(null)}
+        >
+          <div
+            className="relative flex max-h-[90vh] max-w-[90vw] flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between gap-4 text-xs text-white/85">
+              <span className="truncate font-mono">{lightboxImg.name}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void window.kiroApi.openPathInExplorer(lightboxImg.filePath)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/12 px-2.5 py-1 text-white hover:bg-white/22"
+                  title={lightboxImg.filePath}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>打开所在位置</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImg(null)}
+                  className="rounded-lg bg-white/12 p-1 text-white hover:bg-white/22"
+                  title="关闭 (Esc)"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <img
+              src={toAttachmentUrl(lightboxImg.filePath)}
+              alt={lightboxImg.name}
+              className="max-h-[80vh] max-w-[88vw] rounded-2xl border border-white/15 object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -730,7 +807,7 @@ export const ThreadView: React.FC = () => {
         <div className="mx-auto max-w-[760px] pb-6">
           {items.map((item) => {
             if (isHiddenSubAgentChildItem(item)) return null;
-            if (item.kind === 'user') return <UserBubble key={item.id} text={item.text} />;
+            if (item.kind === 'user') return <UserBubble key={item.id} text={item.text} images={item.images} />;
             if (item.kind === 'assistant') return <AssistantBubble key={item.id} item={item} />;
             if (item.kind === 'tool_call') {
               if (isSubAgentToolCall(item)) {

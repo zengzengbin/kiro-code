@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
 import type {
   AppSettings,
   CreditUsageRecord,
+  ImageAttachment,
+  ImageAttachmentInput,
   PersistedState,
   Project,
   Thread,
@@ -48,6 +51,7 @@ function createEmptyState(): PersistedState {
 }
 
 export class AppStore {
+  private readonly dataDir: string;
   private readonly filePath: string;
   private state: PersistedState;
   private saveTimer: NodeJS.Timeout | null = null;
@@ -55,6 +59,7 @@ export class AppStore {
   constructor(customDir?: string) {
     const dir = customDir || path.join(app.getPath('userData'), 'kiro-code-data');
     fs.mkdirSync(dir, { recursive: true });
+    this.dataDir = dir;
     this.filePath = path.join(dir, 'state.json');
     this.state = this.load();
   }
@@ -131,6 +136,61 @@ export class AppStore {
     return this.filePath;
   }
 
+  getAttachmentsDir(): string {
+    return path.join(this.dataDir, 'attachments');
+  }
+
+  saveThreadAttachments(threadId: string, inputs: ImageAttachmentInput[]): ImageAttachment[] {
+    if (!inputs || inputs.length === 0) return [];
+    const safeThreadId = threadId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const dir = path.join(this.getAttachmentsDir(), safeThreadId);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const mimeToExt = (mime: string, fallbackName: string): string => {
+      const m = mime.toLowerCase();
+      if (m === 'image/png') return 'png';
+      if (m === 'image/jpeg' || m === 'image/jpg') return 'jpg';
+      if (m === 'image/webp') return 'webp';
+      if (m === 'image/gif') return 'gif';
+      if (m === 'image/bmp') return 'bmp';
+      const ext = path.extname(fallbackName).replace(/^\./, '').toLowerCase();
+      return /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'png';
+    };
+
+    const saved: ImageAttachment[] = [];
+    for (const item of inputs) {
+      if (!item?.dataBase64) continue;
+      const buf = Buffer.from(item.dataBase64, 'base64');
+      if (buf.length === 0) continue;
+      const id = item.id || crypto.randomUUID();
+      const ext = mimeToExt(item.mimeType || 'image/png', item.name || 'image.png');
+      const shortId = id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || crypto.randomBytes(4).toString('hex');
+      const fileName = `${Date.now()}-${shortId}.${ext}`;
+      const filePath = path.join(dir, fileName);
+      fs.writeFileSync(filePath, buf);
+      saved.push({
+        id,
+        name: item.name || fileName,
+        mimeType: item.mimeType || 'image/png',
+        filePath,
+        sizeBytes: buf.length,
+      });
+    }
+    return saved;
+  }
+
+  private removeThreadAttachmentsDir(threadId: string): void {
+    try {
+      const safeThreadId = threadId.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const dir = path.join(this.getAttachmentsDir(), safeThreadId);
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch {
+      // non-critical cleanup
+    }
+  }
+
   getState(): PersistedState {
     return this.state;
   }
@@ -173,6 +233,7 @@ export class AppStore {
     this.state.threads = this.state.threads.filter((t) => t.projectId !== projectId);
     for (const id of removedThreadIds) {
       delete this.state.timelines[id];
+      this.removeThreadAttachmentsDir(id);
     }
     this.scheduleSave();
   }
@@ -221,6 +282,7 @@ export class AppStore {
   deleteThread(threadId: string): void {
     this.state.threads = this.state.threads.filter((t) => t.id !== threadId);
     delete this.state.timelines[threadId];
+    this.removeThreadAttachmentsDir(threadId);
     this.scheduleSave();
   }
 
