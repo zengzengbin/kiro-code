@@ -1,39 +1,47 @@
 # Kiro Code
 
-基于 **Kiro CLI** 原生 **ACP（Agent Client Protocol）** 打造的 **Codex 风格桌面端 GUI**（Electron + React + TypeScript）。
+**English** | [简体中文](README.zh-CN.md)
 
-## 核心特性
+A **Codex-style desktop GUI** for **Kiro CLI**, built on its native **ACP (Agent Client Protocol)** (Electron + React + TypeScript).
 
-- **原汁原味 Codex 三栏布局**：左侧项目与多线程管理、中间流式对话与工具执行卡片、右侧实时 Git Diff 审查与工作区文件浏览，支持浅色 / 深色主题切换。
-- **原生 Kiro CLI ACP 协议直连**：通过标准 JSON-RPC 2.0 over `stdio` 驱动 `kiro-cli acp`，结构化展示思考过程、工具调用、执行计划（Plan）与交互式权限审批卡片。
-- **`/技能名` 与 `@文件` 智能补全**：自动扫描全局 `~/.kiro/skills`、项目级 `.kiro/skills`、Steering 规范以及 ACP 上报命令，输入 `/` 即可键盘检索调用；输入 `@` 模糊搜索并引用项目文件。
-- **Prompt Queue 发送队列**：Kiro 执行过程中可继续输入并排队，上一轮结束后自动顺序执行。
-- **Git Worktree 隔离线程**：一键基于当前 Git 仓库创建隔离 Worktree 分支线程，多线程并行开发互不冲突。
-- **实时代码审查 + 内嵌终端**：右侧行级 Diff 视图支持 Stage / Unstage / Revert 以及“针对此改动向 Kiro 提建议”；底部可随时呼出绑定当前线程目录的 `xterm.js` 终端（`Ctrl+\``）。
+## Features
 
-## 启动与打包
+- **Codex-like three-pane layout**: projects and multi-thread management on the left, streaming chat with tool-execution cards in the middle, live Git diff review and workspace file browser on the right. Light and dark themes.
+- **Native ACP integration**: drives `kiro-cli acp` via JSON-RPC 2.0 over `stdio`, with structured rendering of reasoning, tool calls, plans and interactive permission-approval cards.
+- **`/skill` and `@file` completion**: scans global `~/.kiro/skills`, project-level `.kiro/skills`, steering rules and ACP-reported commands; type `/` to search skills, `@` to fuzzy-reference project files.
+- **Prompt queue**: keep typing while Kiro is running; queued prompts run in order.
+- **Git worktree threads**: create an isolated worktree branch per thread for conflict-free parallel work.
+- **Live review + embedded terminal**: line-level diff with Stage / Unstage / Revert and "send feedback on this change to Kiro"; an `xterm.js` terminal bound to the thread directory (`Ctrl+\``).
+
+> The UI is currently in Chinese.
+
+## Prerequisites
+
+1. Node.js and npm.
+2. Native Windows `kiro-cli` installed (on your `PATH` or at a custom path set in Settings).
+3. Logged in via `kiro-cli login` (or from the app: status pill → Settings → Login).
+
+## Getting started
 
 ```bash
-# 安装依赖
 npm install
-
-# 开发模式启动（热重载 + Electron 窗口）
-npm run dev
-
-# 生产构建并启动
-npm run start
-
-# 类型检查与测试
+npm run dev        # dev mode (hot reload + Electron window)
+npm run start      # production build and launch
 npm run typecheck
 npm test
-
-# 打包 Windows 安装包与便携版（输出到 release/）
-#   - release/Kiro-Code-Setup-0.1.0.exe（中文安装向导，含桌面与开始菜单快捷方式）
-#   - release/Kiro-Code-Portable-0.1.0.exe（单文件免安装便携版）
-npm run package:win
+npm run package:win   # Windows installer + portable build into release/
 ```
 
-## 前置要求
+In mainland China, set `ELECTRON_MIRROR` and `ELECTRON_BUILDER_BINARIES_MIRROR` to npmmirror before installing/packaging.
 
-1. 已安装 Windows 原生 `kiro-cli`（默认位于 `C:\Program Files\Kiro-Cli\kiro-cli.exe` 或系统 `PATH`）。
-2. 已执行 `kiro-cli login` 完成登录（也可在应用右上角点击状态胶囊 -> 设置 -> 一键启动登录）。
+## Project layout
+
+- `electron/` – main process (ACP client, Git, Kiro discovery, storage, terminal)
+- `src/` – React renderer
+- `shared/` – shared types
+- `tests/` – Vitest tests
+- `docs/` – requirements, tech spec, design spec
+
+## License
+
+[MIT](LICENSE)
