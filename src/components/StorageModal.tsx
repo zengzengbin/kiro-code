@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { useEscapeKey } from '@/utils/useEscapeKey';
 
 function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -35,6 +36,7 @@ export const StorageModal: React.FC = () => {
     cleanStorage,
     showToast,
   } = useAppStore();
+  useEscapeKey(() => setStorageModalOpen(false));
 
   const [purgeArchived, setPurgeArchived] = useState(true);
   const [cleanSessions, setCleanSessions] = useState(true);

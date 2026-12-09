@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BonusCreditPool } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+import { useEscapeKey } from '@/utils/useEscapeKey';
 
 function fmtCredits(val: number): string {
   if (val >= 1000) return val.toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -38,6 +39,7 @@ export const UsageModal: React.FC = () => {
     refreshUsageSummary,
     showToast,
   } = useAppStore();
+  useEscapeKey(() => setUsageModalOpen(false));
 
   const plan = settings.quotaPlan;
   const [syncing, setSyncing] = useState(false);

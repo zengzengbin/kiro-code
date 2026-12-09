@@ -154,6 +154,24 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
     textareaRef.current?.focus();
   }, [projectId]);
 
+  // Starter prompt / skill pill clicked on the home page: fill the box for editing instead of sending
+  const injection = useAppStore((s) => s.composerDraftInjection);
+  const consumeInjection = useAppStore((s) => s.consumeComposerInjection);
+  useEffect(() => {
+    if (!injection) return;
+    setText((prev) => {
+      if (!prev.trim() || injection.startsWith('/') || !injection.startsWith('@')) return injection;
+      return `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${injection}`;
+    });
+    consumeInjection();
+    setTimeout(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 20);
+  }, [injection, consumeInjection]);
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, ExternalLink, RefreshCw, Sparkles, Terminal, X, XCircle } from 'lucide-react';
 import type { PermissionMode, ThemeMode } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+import { useEscapeKey } from '@/utils/useEscapeKey';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -14,6 +15,7 @@ export const SettingsModal: React.FC = () => {
     updateSettings,
     refreshKiroEnv,
   } = useAppStore();
+  useEscapeKey(() => setSettingsOpen(false));
 
   const [binaryInput, setBinaryInput] = useState(settings.kiroBinaryPath);
   const [checking, setChecking] = useState(false);

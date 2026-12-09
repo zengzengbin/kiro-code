@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Brain,
+  Check,
   CheckCircle2,
+  Copy,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -194,6 +196,25 @@ function getLatestThinkingLine(thinking?: string): string {
   return lines[lines.length - 1] || '';
 }
 
+function CopyReplyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      }}
+      title="复制整条回复（Markdown）"
+      className="mt-1 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover/reply:opacity-100 focus:opacity-100"
+    >
+      {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+      <span>{copied ? '已复制' : '复制'}</span>
+    </button>
+  );
+}
+
 function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assistant' }> }) {
   // Default collapsed; user click persists explicit open/close preference for this bubble
   const [showThinking, setShowThinking] = useState(false);
@@ -277,10 +298,12 @@ function AssistantBubble({ item }: { item: Extract<TimelineItem, { kind: 'assist
       )}
 
       {item.text ? (
-        <div className="px-0.5">
+        <div className="group/reply px-0.5">
           <MarkdownContent content={item.text} />
-          {item.isStreaming && (
+          {item.isStreaming ? (
             <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[var(--text-primary)] align-middle" />
+          ) : (
+            <CopyReplyButton text={item.text} />
           )}
         </div>
       ) : item.isStreaming && !hasThinking ? (
@@ -498,6 +521,41 @@ export const ThreadView: React.FC = () => {
         <p className="mt-3 text-xs text-[var(--text-secondary)]">
           在下方输入即自动新建会话，或从左侧选择历史会话继续
         </p>
+
+        <div className="mt-6 grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+          {STARTER_PROMPTS.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              onClick={() => injectComposerText(prompt)}
+              className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+
+        {skills.length > 0 && (
+          <div className="mt-6 w-full max-w-2xl">
+            <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Sparkles className="h-3 w-3" />
+              <span>快捷调用 Kiro Skills</span>
+            </div>
+            <div className="flex flex-wrap justify-center gap-1.5">
+              {skills.slice(0, 8).map((skill) => (
+                <button
+                  key={skill.name}
+                  type="button"
+                  onClick={() => injectComposerText(`/${skill.name} `)}
+                  title={skill.description}
+                  className="rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  /{skill.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

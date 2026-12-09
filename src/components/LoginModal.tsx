@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { KiroLoginEvent, KiroLoginMethod } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+import { useEscapeKey } from '@/utils/useEscapeKey';
 
 const LOGIN_OPTIONS: Array<{
   method: KiroLoginMethod;
@@ -79,6 +80,7 @@ export const LoginModal: React.FC = () => {
     }
     setLoginModalOpen(false);
   };
+  useEscapeKey(handleClose);
 
   const handleManualCheck = async () => {
     setChecking(true);

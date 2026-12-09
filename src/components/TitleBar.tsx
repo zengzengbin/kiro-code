@@ -148,11 +148,19 @@ export const TitleBar: React.FC = () => {
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              cliReady ? 'bg-emerald-500' : cliInstalledOnly ? 'bg-amber-500' : 'bg-rose-500'
+              !kiroEnv
+                ? 'animate-pulse bg-[var(--border-strong)]'
+                : cliReady
+                  ? 'bg-emerald-500'
+                  : cliInstalledOnly
+                    ? 'bg-amber-500'
+                    : 'bg-rose-500'
             }`}
           />
           <span>
-            {cliReady
+            {!kiroEnv
+              ? '检测 CLI…'
+              : cliReady
               ? kiroEnv?.version?.replace(/^kiro-cli\s*/i, 'CLI ') || 'Kiro CLI 就绪'
               : cliInstalledOnly
               ? '需登录 Kiro'

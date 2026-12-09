@@ -367,11 +367,13 @@ export const Sidebar: React.FC = () => {
 
         {/* Logged-in Kiro account */}
         {(() => {
+          const checking = !kiroEnv;
           const loggedIn = Boolean(kiroEnv?.authenticated);
-          const account = loggedIn ? kiroEnv?.accountSummary || '已登录' : '未登录 Kiro 账号';
+          const account = checking ? '正在检测账号…' : loggedIn ? kiroEnv?.accountSummary || '已登录' : '未登录 Kiro 账号';
           return (
             <button
               type="button"
+              disabled={checking}
               onClick={() => (loggedIn ? setUsageModalOpen(true) : setLoginModalOpen(true))}
               title={loggedIn ? `当前登录：${account}（点击查看额度与积分）` : '点击登录 Kiro 账号'}
               className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-[var(--bg-hover)]"
@@ -388,7 +390,9 @@ export const Sidebar: React.FC = () => {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium text-[var(--text-primary)]">{account}</span>
                 <span className="block truncate text-[10.5px] text-[var(--text-muted)]">
-                  {loggedIn
+                  {checking
+                    ? '读取 kiro-cli 登录状态'
+                    : loggedIn
                     ? kiroEnv?.accountProvider
                       ? `${kiroEnv.accountProvider} 登录`
                       : 'Kiro 账号'
@@ -398,7 +402,9 @@ export const Sidebar: React.FC = () => {
                 </span>
               </span>
               <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${loggedIn ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  checking ? 'animate-pulse bg-[var(--border-strong)]' : loggedIn ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
               />
             </button>
           );
