@@ -70,7 +70,7 @@ export class AcpProcessClient {
   /** Previous ACP session to resume via session/load (keeps conversation context across respawns) */
   private resumeSessionId?: string;
   /** True while session/load replays history; replayed turns are already in our own timeline */
-  private replayingHistory = false;
+  public isReplayingHistory = false;
   public resumedSession = false;
   public sessionId: string | null = null;
   public initializeResult: Record<string, unknown> | null = null;
@@ -174,7 +174,7 @@ export class AcpProcessClient {
     const resumeId = this.resumeSessionId;
     this.resumeSessionId = undefined;
     if (resumeId && caps?.loadSession) {
-      this.replayingHistory = true;
+      this.isReplayingHistory = true;
       try {
         const loadRes = (await this.sendRequest('session/load', {
           sessionId: resumeId,
@@ -188,7 +188,7 @@ export class AcpProcessClient {
       } catch {
         // Session no longer exists on the agent side: fall back to a fresh session
       } finally {
-        this.replayingHistory = false;
+        this.isReplayingHistory = false;
       }
     }
 
@@ -369,8 +369,16 @@ export class AcpProcessClient {
       const method = msg.method as string;
       const params = (msg.params || {}) as Record<string, unknown>;
       if (method === 'session/update') {
-        const kind = (params.update as { sessionUpdate?: string } | undefined)?.sessionUpdate || '';
-        if (this.replayingHistory && REPLAYED_HISTORY_UPDATES.has(kind)) return;
+        const updateObj = params.update as Record<string, unknown> | undefined;
+        const kind = (updateObj?.sessionUpdate as string | undefined) || '';
+        if (this.isReplayingHistory) {
+          if (REPLAYED_HISTORY_UPDATES.has(kind)) return;
+          if (kind === 'session_info_update') {
+            const kiroMeta = (updateObj?._meta as { kiro?: Record<string, unknown> } | undefined)?.kiro;
+            // Only replay context_usage so resumed threads restore exact occupancy without double-counting credits/compactions
+            if (kiroMeta?.kind !== 'context_usage' && !kiroMeta?.contextUsage) return;
+          }
+        }
         this.callbacks.onSessionUpdate(params);
       }
       return;

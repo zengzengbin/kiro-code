@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
-import type { AppSettings, CreditUsageRecord, PersistedState, Project, Thread, TimelineItem, UsageSummary } from '@shared/types';
+import type {
+  AppSettings,
+  CreditUsageRecord,
+  PersistedState,
+  Project,
+  Thread,
+  ThreadContextUsage,
+  TimelineItem,
+  UsageSummary,
+} from '@shared/types';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -196,6 +205,17 @@ export class AppStore {
     if (!existing) return undefined;
     const updated: Thread = { ...existing, ...patch, updatedAt: Date.now() };
     return this.upsertThread(updated);
+  }
+
+  /** Persist latest context occupancy snapshot without bumping thread.updatedAt sort order */
+  saveThreadContextUsage(threadId: string, contextUsage: ThreadContextUsage | undefined): void {
+    const idx = this.state.threads.findIndex((t) => t.id === threadId);
+    if (idx < 0) return;
+    this.state.threads[idx] = {
+      ...this.state.threads[idx],
+      contextUsage,
+    };
+    this.scheduleSave();
   }
 
   deleteThread(threadId: string): void {

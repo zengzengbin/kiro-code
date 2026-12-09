@@ -198,11 +198,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       initial.projects[0] ||
       null;
 
+    const seededContextUsage: Record<string, ThreadContextUsage | null> = {};
+    for (const t of initial.threads) {
+      if (t.contextUsage) {
+        seededContextUsage[t.id] = t.contextUsage;
+      }
+    }
+
     set({
       initialized: true,
       projects: initial.projects,
       threads: initial.threads,
       timelines: initial.timelines,
+      threadContextUsage: seededContextUsage,
       settings: initial.settings,
       activeProjectId: firstProject?.id || null,
       activeThreadId: null,
@@ -374,7 +382,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...s.threadEfforts,
         [thread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
       },
-      threadContextUsage: { ...s.threadContextUsage, [thread.id]: rt.contextUsage },
+      threadContextUsage: {
+        ...s.threadContextUsage,
+        [thread.id]: rt.contextUsage ?? thread.contextUsage ?? s.threadContextUsage[thread.id] ?? null,
+      },
       pendingPermissions: { ...s.pendingPermissions, [thread.id]: rt.pendingPermissions },
     }));
   },
@@ -520,9 +531,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         threads: s.threads.map((t) => (t.id === threadId ? updated : t)),
       }));
       const label = updated.contextLimitTokens
-        ? `${Math.round(updated.contextLimitTokens / 1000)}K`
-        : '模型默认上限';
-      get().showToast(`已设置当前会话上下文上限：${label}（达 95% 自动压缩）`);
+        ? `${Math.round(updated.contextLimitTokens / 1000)}K（达 95% 自动压缩）`
+        : '模型默认上限（达 80% Kiro 原生自动压缩）';
+      get().showToast(`已设置当前会话上下文上限：${label}`);
     }
   },
 
@@ -858,10 +869,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const usage = payload as ThreadContextUsage;
       set((s) => ({
         threadContextUsage: { ...s.threadContextUsage, [threadId]: usage },
-        threads:
-          typeof usage.compactionCount === 'number'
-            ? s.threads.map((t) => (t.id === threadId ? { ...t, compactionCount: usage.compactionCount } : t))
-            : s.threads,
+        threads: s.threads.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                contextUsage: usage,
+                ...(typeof usage.compactionCount === 'number' ? { compactionCount: usage.compactionCount } : {}),
+              }
+            : t
+        ),
       }));
       return;
     }

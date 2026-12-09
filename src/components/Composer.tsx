@@ -557,7 +557,7 @@ export const Composer: React.FC = () => {
     effortState?.currentEffort ||
     selectedModel?.defaultEffortLevel ||
     effortOptions[0];
-  const ctxUsage = threadContextUsage[activeThread.id] || null;
+  const ctxUsage = threadContextUsage[activeThread.id] || activeThread.contextUsage || null;
   const modelMaxTokens = selectedModel?.contextWindowTokens || ctxUsage?.modelMaxTokens || 1_000_000;
   const effectiveLimitTokens = activeThread.contextLimitTokens
     ? Math.min(activeThread.contextLimitTokens, modelMaxTokens)
@@ -568,7 +568,17 @@ export const Composer: React.FC = () => {
       : ctxUsage.effectivePercentage
     : 0;
   const autoCompactThreshold = ctxUsage?.autoCompactThreshold || 95;
-  const autoCompactTriggerK = Math.round((effectiveLimitTokens * (autoCompactThreshold / 100)) / 1000);
+  const kiroNativeThresholdPct = ctxUsage?.summarizationThreshold || 80;
+  const kiroNativeTriggerTokens = Math.round(modelMaxTokens * (kiroNativeThresholdPct / 100));
+  const guiTriggerTokens = Math.round(effectiveLimitTokens * (autoCompactThreshold / 100));
+  const kiroTriggersFirst = kiroNativeTriggerTokens <= guiTriggerTokens;
+  const effectiveTriggerTokens = Math.min(kiroNativeTriggerTokens, guiTriggerTokens);
+  const effectiveTriggerK = Math.round(effectiveTriggerTokens / 1000);
+  const kiroNativeTriggerK = Math.round(kiroNativeTriggerTokens / 1000);
+  const effectiveTriggerBarPct =
+    effectiveLimitTokens > 0
+      ? Math.min(99, Number(((effectiveTriggerTokens / effectiveLimitTokens) * 100).toFixed(1)))
+      : autoCompactThreshold;
   const compactionCount = Math.max(activeThread.compactionCount || 0, ctxUsage?.compactionCount || 0);
 
   const applyCustomCtxLimit = () => {
@@ -909,7 +919,7 @@ export const Composer: React.FC = () => {
                     </button>
                   </div>
 
-                  {/* Progress & 95% Auto-Compact Info */}
+                  {/* Progress & Dual Auto-Compact Threshold Info */}
                   <div className="mt-2.5">
                     <div className="mb-1 flex items-center justify-between font-mono text-[11px]">
                       <span className="font-semibold text-[var(--text-primary)]">
@@ -923,23 +933,41 @@ export const Composer: React.FC = () => {
                     <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                       <div
                         className={`h-full rounded-full transition-all ${
-                          ctxPct >= 85 ? 'bg-rose-500' : ctxPct >= 60 ? 'bg-amber-500' : 'bg-emerald-500'
+                          ctxPct >= effectiveTriggerBarPct - 5
+                            ? 'bg-rose-500'
+                            : ctxPct >= 55
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
                         }`}
                         style={{ width: `${Math.min(100, ctxPct)}%` }}
                       />
-                      {/* 95% Auto-compact marker */}
+                      {/* Active Auto-compact marker (whichever fires first: Kiro native 80% or custom cap 95%) */}
                       <div
                         className="absolute top-0 bottom-0 w-0.5 bg-rose-500/80"
-                        style={{ left: `${Math.min(99, autoCompactThreshold)}%` }}
-                        title={`达到 ${autoCompactThreshold}% 自动压缩`}
+                        style={{ left: `${effectiveTriggerBarPct}%` }}
+                        title={
+                          kiroTriggersFirst
+                            ? `达到 Kiro 原生阈值 ${kiroNativeThresholdPct}%（约 ${effectiveTriggerK}K）自动压缩`
+                            : `达到自定义上限 ${autoCompactThreshold}%（约 ${effectiveTriggerK}K）自动压缩（Kiro 原生线 ${kiroNativeTriggerK}K）`
+                        }
                       />
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                      {kiroTriggersFirst ? (
+                        <span>
+                          达 <strong className="text-[var(--text-primary)]">{effectiveTriggerBarPct}%</strong>（约{' '}
+                          {effectiveTriggerK}K）Kiro 原生自动压缩
+                        </span>
+                      ) : (
+                        <span>
+                          达自定义 <strong className="text-[var(--text-primary)]">{autoCompactThreshold}%</strong>（约{' '}
+                          {effectiveTriggerK}K）自动压缩
+                        </span>
+                      )}
                       <span>
-                        达 <strong className="text-[var(--text-primary)]">{autoCompactThreshold}%</strong>（约 {autoCompactTriggerK}K）自动压缩
-                      </span>
-                      <span>
-                        模型最大 {formatCtxWindow(modelMaxTokens)}
+                        {kiroTriggersFirst
+                          ? `模型最大 ${formatCtxWindow(modelMaxTokens)}`
+                          : `原生线 ${kiroNativeTriggerK}K / ${formatCtxWindow(modelMaxTokens)}`}
                       </span>
                     </div>
                   </div>
@@ -1021,8 +1049,14 @@ export const Composer: React.FC = () => {
                         { label: '工具定义 (内置+MCP)', tokens: ctxUsage.breakdown.tools.tokens },
                         { label: '上下文文件 (Steering/Rules)', tokens: ctxUsage.breakdown.contextFiles.tokens },
                         { label: '你的提问 (Prompts)', tokens: ctxUsage.breakdown.yourPrompts.tokens },
-                        { label: 'Kiro 回复 (Responses)', tokens: ctxUsage.breakdown.kiroResponses.tokens },
-                        { label: '记忆与会话文件', tokens: ctxUsage.breakdown.memory.tokens + ctxUsage.breakdown.sessionFiles.tokens },
+                        { label: 'Kiro 回复文本 (Responses)', tokens: ctxUsage.breakdown.kiroResponses.tokens },
+                        ...((ctxUsage.breakdown.toolResults?.tokens || 0) > 0
+                          ? [{ label: '工具返回结果与思考上下文', tokens: ctxUsage.breakdown.toolResults?.tokens || 0 }]
+                          : []),
+                        {
+                          label: '记忆与会话文件',
+                          tokens: ctxUsage.breakdown.memory.tokens + ctxUsage.breakdown.sessionFiles.tokens,
+                        },
                       ].map((row) => (
                         <div key={row.label} className="flex items-center justify-between text-[var(--text-secondary)]">
                           <span>{row.label}</span>

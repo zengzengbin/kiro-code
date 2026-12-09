@@ -39,6 +39,8 @@ export interface Thread {
   creditsUsed?: number;
   /** Number of times context compaction has occurred in this session */
   compactionCount?: number;
+  /** Last known context occupancy snapshot persisted across restarts & idle ACP process recycles */
+  contextUsage?: ThreadContextUsage;
   lastError?: string;
 }
 
@@ -71,6 +73,8 @@ export interface ThreadContextUsage {
     kiroResponses: ContextBreakdownCategory;
     yourPrompts: ContextBreakdownCategory;
     sessionFiles: ContextBreakdownCategory;
+    /** Tool call results, thinking blocks, and conversation context delta not itemized in Kiro raw breakdown.tokens */
+    toolResults?: ContextBreakdownCategory;
   };
   updatedAt: number;
 }

@@ -8,6 +8,7 @@ import { ThreadView } from '@/components/ThreadView';
 import { TitleBar } from '@/components/TitleBar';
 import { useAppStore } from '@/store/useAppStore';
 import { deriveSubAgents, isHiddenSubAgentChildItem, isSubAgentToolCall } from '@/utils/subAgents';
+import { parseKiroContextUsageUpdate } from '../electron/acp/contextUsage';
 
 const baselineState = { ...useAppStore.getInitialState() };
 
@@ -203,5 +204,125 @@ describe('Context Monitor compaction count indicator', () => {
 
     const compactedHtml = renderToStaticMarkup(React.createElement(Composer));
     expect(compactedHtml).toContain('已压缩 3 次');
+  });
+
+  it('calibrates totalTokens from usagePercentage, reconciles toolResults delta, updates mid-stream, and restores persisted snapshot', () => {
+    // 1. Real multi-turn session payload where raw breakdown.tokens (89,255) omits ~176K tool outputs
+    const calibrated = parseKiroContextUsageUpdate({
+      kiroMeta: {
+        usagePercentage: 26.5068,
+        summarizationThreshold: 80,
+        contextUsage: { usagePercentage: 26.5068, summarizationThreshold: 80 },
+        breakdown: {
+          contextFiles: { tokens: 863, percent: 0.1, items: [] },
+          tools: { tokens: 5293, percent: 0.5, builtin: { tokens: 5293 }, mcp: { tokens: 0 } },
+          memory: { tokens: 0, percent: 0 },
+          kiroResponses: { tokens: 83007, percent: 25.9 },
+          yourPrompts: { tokens: 92, percent: 0 },
+          sessionFiles: { tokens: 0, percent: 0 },
+        },
+      },
+      prev: null,
+      modelMaxTokens: 1_000_000,
+      effectiveLimitTokens: 256_000,
+      autoCompactThreshold: 95,
+      compactionCount: 1,
+    });
+
+    expect(calibrated.totalTokens).toBe(265_068);
+    expect(calibrated.usagePercentage).toBe(26.51);
+    expect(calibrated.effectivePercentage).toBe(103.54);
+    expect(calibrated.breakdown.toolResults?.tokens).toBe(175_813);
+    const sum1 =
+      calibrated.breakdown.contextFiles.tokens +
+      calibrated.breakdown.tools.tokens +
+      calibrated.breakdown.memory.tokens +
+      calibrated.breakdown.kiroResponses.tokens +
+      calibrated.breakdown.yourPrompts.tokens +
+      calibrated.breakdown.sessionFiles.tokens +
+      (calibrated.breakdown.toolResults?.tokens || 0);
+    expect(sum1).toBe(calibrated.totalTokens);
+
+    // 2. Mid-turn streaming update carrying ONLY usagePercentage (no breakdown) refreshes live
+    const midStream = parseKiroContextUsageUpdate({
+      kiroMeta: {
+        usagePercentage: 27.106,
+        contextUsage: { usagePercentage: 27.106 },
+      },
+      prev: calibrated,
+      modelMaxTokens: 1_000_000,
+      effectiveLimitTokens: 1_000_000,
+      autoCompactThreshold: 95,
+      compactionCount: 1,
+    });
+    expect(midStream.totalTokens).toBe(271_060);
+    expect(midStream.effectivePercentage).toBe(27.11);
+
+    // 3. Mid-turn zero-token category with non-zero percent + post-compaction drop
+    const zeroTokenPrompt = parseKiroContextUsageUpdate({
+      kiroMeta: {
+        usagePercentage: 1.2544,
+        breakdown: {
+          contextFiles: { tokens: 402, percent: 0, items: [] },
+          tools: { tokens: 6549, percent: 0.7 },
+          memory: { tokens: 0, percent: 0 },
+          kiroResponses: { tokens: 0, percent: 0 },
+          yourPrompts: { tokens: 0, percent: 0.6 },
+          sessionFiles: { tokens: 0, percent: 0 },
+        },
+      },
+      prev: null,
+      modelMaxTokens: 1_000_000,
+      effectiveLimitTokens: 1_000_000,
+      autoCompactThreshold: 95,
+      compactionCount: 0,
+    });
+    expect(zeroTokenPrompt.totalTokens).toBe(12_544);
+    expect(zeroTokenPrompt.breakdown.yourPrompts.tokens).toBe(5593);
+
+    const postCompactDrop = parseKiroContextUsageUpdate({
+      kiroMeta: { usagePercentage: 8.5 },
+      prev: midStream,
+      modelMaxTokens: 1_000_000,
+      effectiveLimitTokens: 1_000_000,
+      autoCompactThreshold: 95,
+      compactionCount: 2,
+    });
+    expect(postCompactDrop.totalTokens).toBe(85_000);
+    const sumPost =
+      postCompactDrop.breakdown.contextFiles.tokens +
+      postCompactDrop.breakdown.tools.tokens +
+      postCompactDrop.breakdown.memory.tokens +
+      postCompactDrop.breakdown.kiroResponses.tokens +
+      postCompactDrop.breakdown.yourPrompts.tokens +
+      postCompactDrop.breakdown.sessionFiles.tokens +
+      (postCompactDrop.breakdown.toolResults?.tokens || 0);
+    expect(sumPost).toBe(85_000);
+
+    // 4. Persisted thread.contextUsage renders immediately after restart (even with empty threadContextUsage map)
+    seedStore({
+      projects: [baseProject],
+      threadContextUsage: {},
+      threads: [
+        {
+          id: 't-persisted',
+          projectId: 'p1',
+          title: '持久化会话',
+          cwd: 'D:/demo',
+          mode: 'local',
+          permissionMode: 'full-auto',
+          status: 'idle',
+          contextUsage: midStream,
+          compactionCount: 1,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+      activeProjectId: 'p1',
+      activeThreadId: 't-persisted',
+    });
+    const persistedHtml = renderToStaticMarkup(React.createElement(Composer));
+    expect(persistedHtml).toContain('27% · 1M');
+    expect(persistedHtml).toContain('已压缩 1 次');
   });
 });

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import type {
-  ContextFileItem,
   KiroModelOption,
   PermissionOption,
   PermissionRequest,
@@ -23,6 +22,7 @@ import {
 } from '../kiro/discovery';
 import type { AppStore } from '../storage/store';
 import { AcpProcessClient } from './client';
+import { parseKiroContextUsageUpdate } from './contextUsage';
 import { isCompliantTitle, isMeaningfulForTitle, SessionTitleGenerator } from './titleGenerator';
 
 interface PendingPermission {
@@ -99,6 +99,7 @@ export class AcpSessionManager {
   private readonly pendingPermissions = new Map<string, PendingPermission>();
   private readonly modelMaxWindowMap = new Map<string, number>();
   private readonly titleGenerating = new Set<string>();
+  private readonly warmingContextThreads = new Set<string>();
   private readonly titleGenerator: SessionTitleGenerator;
 
   constructor(store: AppStore, emit: (event: ThreadStreamEvent) => void) {
@@ -164,7 +165,32 @@ export class AcpSessionManager {
   }
 
   getContextUsage(threadId: string): ThreadContextUsage | null {
-    return this.runtimes.get(threadId)?.contextUsage || null;
+    const live = this.runtimes.get(threadId)?.contextUsage;
+    if (live) return live;
+    const thread = this.store.getThread(threadId);
+    if (thread?.contextUsage) return thread.contextUsage;
+    if (thread?.acpSessionId && !this.warmingContextThreads.has(threadId)) {
+      void this.warmContextUsageFromSession(threadId);
+    }
+    return null;
+  }
+
+  private async warmContextUsageFromSession(threadId: string): Promise<void> {
+    if (this.warmingContextThreads.has(threadId)) return;
+    const thread = this.store.getThread(threadId);
+    if (!thread?.acpSessionId) return;
+    this.warmingContextThreads.add(threadId);
+    try {
+      const rt = await this.ensureRuntime(thread);
+      if (rt.contextUsage) {
+        this.store.saveThreadContextUsage(threadId, rt.contextUsage);
+        this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
+      }
+    } catch {
+      // Best-effort background backfill for pre-existing threads
+    } finally {
+      this.warmingContextThreads.delete(threadId);
+    }
   }
 
   getEffortState(threadId: string): { effortOptions: string[]; currentEffort?: string } {
@@ -261,7 +287,7 @@ export class AcpSessionManager {
       models: existing?.models || [],
       effortOptions: existing?.effortOptions || [],
       currentEffort: existing?.currentEffort,
-      contextUsage: existing?.contextUsage || null,
+      contextUsage: existing?.contextUsage || thread.contextUsage || null,
       autoCompacting: false,
       lastAutoCompactAt: 0,
       lastCompactionCountedAt: existing?.lastCompactionCountedAt || 0,
@@ -275,6 +301,10 @@ export class AcpSessionManager {
 
       if (runtime.client.sessionId) {
         this.store.updateThread(thread.id, { acpSessionId: runtime.client.sessionId });
+      }
+      if (runtime.contextUsage) {
+        this.store.saveThreadContextUsage(thread.id, runtime.contextUsage);
+        this.emit({ threadId: thread.id, type: 'context_usage', payload: runtime.contextUsage });
       }
 
       // Parse advertised models from session/new (skip effort until desired model is selected)
@@ -408,14 +438,14 @@ export class AcpSessionManager {
       this.runtimes.delete(threadId);
     }
     // /clear must start a brand-new ACP session, not resume the old one
-    this.store.updateThread(threadId, { acpSessionId: undefined, compactionCount: 0 });
+    this.store.updateThread(threadId, { acpSessionId: undefined, compactionCount: 0, contextUsage: undefined });
     this.store.clearTimeline(threadId);
     this.setThreadStatus(threadId, 'idle');
     this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: 0 } });
   }
 
   async switchAgent(threadId: string, agentName: string): Promise<void> {
-    this.store.updateThread(threadId, { agentName, acpSessionId: undefined, compactionCount: 0 });
+    this.store.updateThread(threadId, { agentName, acpSessionId: undefined, compactionCount: 0, contextUsage: undefined });
     this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: 0 } });
     const rt = this.runtimes.get(threadId);
     if (rt) {
@@ -482,6 +512,7 @@ export class AcpSessionManager {
     this.store.updateThread(threadId, { compactionCount: nextCount });
     if (rt?.contextUsage) {
       rt.contextUsage = { ...rt.contextUsage, compactionCount: nextCount, updatedAt: now };
+      this.store.saveThreadContextUsage(threadId, rt.contextUsage);
       this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
     }
     this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: nextCount } });
@@ -585,15 +616,17 @@ export class AcpSessionManager {
       limitTokens && limitTokens > 0 ? Math.max(32_000, Math.min(Math.round(limitTokens), modelMax)) : undefined;
     const updated = this.store.updateThread(threadId, { contextLimitTokens: normalized });
     const rt = this.runtimes.get(threadId);
-    if (rt?.contextUsage) {
+    const baseUsage = rt?.contextUsage || updated?.contextUsage;
+    if (baseUsage) {
       const effectiveLimit = this.resolveEffectiveLimit(threadId, modelMax);
       const usedTokens =
-        rt.contextUsage.totalTokens > 0
-          ? rt.contextUsage.totalTokens
-          : Math.round((rt.contextUsage.usagePercentage / 100) * modelMax);
+        baseUsage.usagePercentage > 0
+          ? Math.round((baseUsage.usagePercentage / 100) * modelMax)
+          : baseUsage.totalTokens;
       const effectivePct = effectiveLimit > 0 ? Number(((usedTokens / effectiveLimit) * 100).toFixed(2)) : 0;
-      rt.contextUsage = {
-        ...rt.contextUsage,
+      const nextUsage: ThreadContextUsage = {
+        ...baseUsage,
+        totalTokens: usedTokens,
         modelMaxTokens: modelMax,
         effectiveLimitTokens: effectiveLimit,
         effectivePercentage: effectivePct,
@@ -601,8 +634,14 @@ export class AcpSessionManager {
         compactionCount: updated?.compactionCount || 0,
         updatedAt: Date.now(),
       };
-      this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
-      void this.maybeAutoCompact(threadId, rt);
+      if (rt) {
+        rt.contextUsage = nextUsage;
+      }
+      this.store.saveThreadContextUsage(threadId, nextUsage);
+      this.emit({ threadId, type: 'context_usage', payload: nextUsage });
+      if (rt) {
+        void this.maybeAutoCompact(threadId, rt);
+      }
     }
     return updated;
   }
@@ -1049,108 +1088,31 @@ export class AcpSessionManager {
       const metaKind = String(kiroMeta.kind || '');
 
       if (metaKind === 'context_usage' || kiroMeta.contextUsage) {
-        const cu = (kiroMeta.contextUsage || {}) as Record<string, unknown>;
-        const bd = (kiroMeta.breakdown || {}) as Record<string, unknown>;
-        const prev = rt?.contextUsage;
-
-        const parseCat = (raw: unknown, fallback: { tokens: number; percent: number }) => {
-          if (!raw || typeof raw !== 'object') return fallback;
-          const o = raw as Record<string, unknown>;
-          return {
-            tokens: typeof o.tokens === 'number' ? o.tokens : fallback.tokens,
-            percent: typeof o.percent === 'number' ? o.percent : fallback.percent,
-          };
-        };
-
-        const cfRaw = (bd.contextFiles || {}) as Record<string, unknown>;
-        const toolsRaw = (bd.tools || {}) as Record<string, unknown>;
-        const cfItems: ContextFileItem[] = Array.isArray(cfRaw.items)
-          ? (cfRaw.items as Array<Record<string, unknown>>).map((it) => ({
-              name: String(it.name || ''),
-              uri: typeof it.uri === 'string' ? it.uri : undefined,
-              tokens: typeof it.tokens === 'number' ? it.tokens : 0,
-              percent: typeof it.percent === 'number' ? it.percent : 0,
-              progressivelyLoaded: Boolean(it.progressivelyLoaded),
-            }))
-          : prev?.breakdown.contextFiles.items || [];
-
-        const contextFiles = {
-          ...parseCat(cfRaw, prev?.breakdown.contextFiles || { tokens: 0, percent: 0 }),
-          items: cfItems,
-        };
-        const toolsBase = parseCat(toolsRaw, prev?.breakdown.tools || { tokens: 0, percent: 0 });
-        const tools = {
-          ...toolsBase,
-          builtinTokens:
-            typeof (toolsRaw.builtin as Record<string, unknown> | undefined)?.tokens === 'number'
-              ? Number((toolsRaw.builtin as Record<string, unknown>).tokens)
-              : prev?.breakdown.tools.builtinTokens || 0,
-          mcpTokens:
-            typeof (toolsRaw.mcp as Record<string, unknown> | undefined)?.tokens === 'number'
-              ? Number((toolsRaw.mcp as Record<string, unknown>).tokens)
-              : prev?.breakdown.tools.mcpTokens || 0,
-        };
-        const memory = parseCat(bd.memory, prev?.breakdown.memory || { tokens: 0, percent: 0 });
-        const kiroResponses = parseCat(bd.kiroResponses, prev?.breakdown.kiroResponses || { tokens: 0, percent: 0 });
-        const yourPrompts = parseCat(bd.yourPrompts, prev?.breakdown.yourPrompts || { tokens: 0, percent: 0 });
-        const sessionFiles = parseCat(bd.sessionFiles, prev?.breakdown.sessionFiles || { tokens: 0, percent: 0 });
-
-        const totalTokens =
-          contextFiles.tokens +
-          tools.tokens +
-          memory.tokens +
-          kiroResponses.tokens +
-          yourPrompts.tokens +
-          sessionFiles.tokens;
-
-        const usagePct =
-          typeof cu.usagePercentage === 'number'
-            ? cu.usagePercentage
-            : typeof kiroMeta.usagePercentage === 'number'
-            ? kiroMeta.usagePercentage
-            : prev?.usagePercentage || 0;
-
-        const threshold =
-          typeof cu.summarizationThreshold === 'number'
-            ? cu.summarizationThreshold
-            : typeof kiroMeta.summarizationThreshold === 'number'
-            ? kiroMeta.summarizationThreshold
-            : prev?.summarizationThreshold || 80;
-
+        const thread = this.store.getThread(threadId);
+        const prev = rt?.contextUsage || thread?.contextUsage;
         const modelMax = this.resolveModelMaxTokens(threadId);
         const effectiveLimit = this.resolveEffectiveLimit(threadId, modelMax);
-        const effectiveTokens =
-          totalTokens > 0 ? totalTokens : Math.round((usagePct / 100) * modelMax);
-        const effectivePct =
-          effectiveLimit > 0 ? Number(((effectiveTokens / effectiveLimit) * 100).toFixed(2)) : Number(usagePct.toFixed(2));
         const autoCompactThreshold = this.store.getSettings().autoCompactThresholdPercent || 95;
 
-        const nextUsage: ThreadContextUsage = {
-          usagePercentage: Number(usagePct.toFixed(2)),
-          summarizationThreshold: threshold,
-          totalTokens: effectiveTokens,
+        const nextUsage = parseKiroContextUsageUpdate({
+          kiroMeta,
+          prev,
           modelMaxTokens: modelMax,
           effectiveLimitTokens: effectiveLimit,
-          effectivePercentage: effectivePct,
           autoCompactThreshold,
-          compactionCount: this.store.getThread(threadId)?.compactionCount || 0,
-          breakdown: {
-            contextFiles,
-            tools,
-            memory,
-            kiroResponses,
-            yourPrompts,
-            sessionFiles,
-          },
-          updatedAt: Date.now(),
-        };
+          compactionCount: thread?.compactionCount || 0,
+        });
 
         if (rt) {
           rt.contextUsage = nextUsage;
+          if (rt.client.isReplayingHistory) {
+            return;
+          }
           if (!rt.running) {
             void this.maybeAutoCompact(threadId, rt);
           }
         }
+        this.store.saveThreadContextUsage(threadId, nextUsage);
         this.emit({ threadId, type: 'context_usage', payload: nextUsage });
         return;
       }

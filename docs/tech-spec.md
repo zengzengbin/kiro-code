@@ -44,5 +44,8 @@
    - 严格清洗为 `emoji 对象｜目标`（≤22 字），过滤寒暄、达标后稳定不再乱改，手动重命名后加 `titleLocked` 锁防止覆盖。
 7. **ACP 引擎固定 v3 与会话续接**：
    - kiro-cli 3.10.0 起默认不再是 v3 引擎，且 `--workspace-trust` 仅 v3 支持，裸传会直接退出码 2；主会话与命名进程一律显式传 `--agent-engine v3`。
-   - 进程重启（应用重开、异常退出、空闲回收）时用线程保存的 `acpSessionId` 调 `session/load` 续接上下文，失败回退 `session/new`；加载期间丢弃回放的历史消息/工具更新，避免时间线重复。`/clear` 会清空 `acpSessionId` 以开新会话。
+   - 进程重启（应用重开、异常退出、空闲回收）时用线程保存的 `acpSessionId` 调 `session/load` 续接上下文，失败回退 `session/new`；加载期间丢弃回放的历史消息、工具更新及 `turn_completion`（仅放行 `context_usage` 以还原最新上下文占用），避免时间线重复与历史积分重算。`/clear` 会清空 `acpSessionId`、压缩计数与上下文快照以开新会话。
    - 空闲 20 分钟、无运行/排队/待审批/压缩的会话自动结束 kiro-cli 进程，下次发送约 10s 冷启动后续接。
+8. **子 Agent 事件归属与上下文占用权威校准**：
+   - 子 Agent 委派在 V3 ACP 中以父级 `tool_call`（`_meta.kiro.kind: "agent-subtask"` + `agentSubtaskId`）发起，其内部工具调用、思考与中间文本流均携带同一 `agentSubtaskId`，权限请求携带 `_meta.kiro.requester.subagent`；主进程将其统一收敛归组，防止污染主对话气泡。
+   - Kiro `context_usage` 中 `usagePercentage` 来自模型 API 真实 `input_tokens`（含工具输出与思考块），而 `breakdown.*.tokens` 仅统计部分纯文本且在流式工具调用中途缺省；客户端统一以 `usagePercentage × modelMaxTokens` 为总占用权威基准（差额归入 `toolResults` 明细），并将最新快照静默持久化至 `Thread`（不改动 `updatedAt`），旧会话首次打开自动通过 `session/load` 按需回填。
