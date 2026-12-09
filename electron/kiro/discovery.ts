@@ -15,7 +15,9 @@ const BUILTIN_AGENTS: KiroAgent[] = [
 
 export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
   { name: 'clear', description: '清空当前会话对话并重置 ACP 状态', source: 'builtin' },
+  { name: 'compact', description: '立即压缩当前会话上下文以释放窗口空间', source: 'builtin' },
   { name: 'diff', description: '打开/聚焦右侧 Git Diff 审查面板', source: 'builtin' },
+  { name: 'subagents', description: '打开右侧子 Agent 工作视图面板', source: 'builtin' },
   { name: 'terminal', description: '打开/切换内嵌终端面板', source: 'builtin' },
   { name: 'files', description: '打开右侧工作区文件浏览面板', source: 'builtin' },
   { name: 'worktree', description: '基于当前项目新建一个 Git Worktree 隔离会话', source: 'builtin' },

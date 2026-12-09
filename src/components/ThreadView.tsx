@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
+  Bot,
   Brain,
   Check,
   CheckCircle2,
@@ -23,6 +25,13 @@ import {
 import type { PermissionRequest, TimelineItem } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { MarkdownContent } from '@/utils/markdown';
+import {
+  deriveSubAgents,
+  formatSubAgentDuration,
+  isHiddenSubAgentChildItem,
+  isSubAgentToolCall,
+  type SubAgentViewData,
+} from '@/utils/subAgents';
 
 function ToolIcon({ kind }: { kind?: string }) {
   switch (kind) {
@@ -136,6 +145,91 @@ function ToolCallCard({ item }: { item: Extract<TimelineItem, { kind: 'tool_call
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function SubAgentTimelineCard({
+  agent,
+  isSelectedInPanel,
+  onInspect,
+}: {
+  agent: SubAgentViewData;
+  isSelectedInPanel: boolean;
+  onInspect: (subtaskId: string) => void;
+}) {
+  const isRunning = agent.status === 'in_progress' || agent.status === 'pending';
+  const latestStep = agent.steps[agent.steps.length - 1];
+  const summaryLine = isRunning && latestStep
+    ? `正在执行：${latestStep.title}`
+    : agent.explanation || (agent.prompt ? agent.prompt.replace(/\s+/g, ' ').slice(0, 110) : '');
+
+  return (
+    <div
+      className={`my-2.5 overflow-hidden rounded-xl border transition ${
+        isSelectedInPanel
+          ? 'border-blue-500/45 bg-[var(--bg-surface)] ring-1 ring-blue-500/20'
+          : 'border-[var(--border-color)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onInspect(agent.subtaskId)}
+        className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--bg-subtle)]/70"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+              isRunning
+                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                : agent.status === 'failed'
+                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                : 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Bot className="h-4 w-4" />}
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate font-semibold text-[var(--text-primary)]">
+                子 Agent · {agent.name}
+              </span>
+              {agent.steps.length > 0 && (
+                <span className="shrink-0 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  {agent.steps.filter((s) => s.status === 'completed').length}/{agent.steps.length} 步
+                </span>
+              )}
+              <span className="hidden shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)] sm:inline">
+                {formatSubAgentDuration(agent.createdAt, agent.updatedAt)}
+              </span>
+            </div>
+            {summaryLine && (
+              <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-muted)]">
+                {summaryLine}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+              agent.status === 'completed'
+                ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                : agent.status === 'failed'
+                ? 'bg-rose-500/12 text-rose-700 dark:text-rose-400'
+                : 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
+            }`}
+          >
+            {agent.status === 'completed' ? '已完成' : agent.status === 'failed' ? '失败' : '运行中'}
+          </span>
+          <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
+            <span className="hidden sm:inline">侧栏</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      </button>
     </div>
   );
 }
@@ -354,9 +448,17 @@ function PermissionApprovalCard({
 }) {
   return (
     <div className="mx-auto my-3 max-w-3xl overflow-hidden rounded-xl border border-amber-500/40 bg-amber-500/5 shadow-sm">
-      <div className="flex items-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
-        <ShieldAlert className="h-4 w-4 shrink-0" />
-        <span>Kiro 请求操作权限：{request.title}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+        <div className="flex min-w-0 items-center gap-2">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span className="truncate">Kiro 请求操作权限：{request.title}</span>
+        </div>
+        {request.subAgentName && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:text-amber-200">
+            <Bot className="h-3 w-3" />
+            <span>来自子 Agent：{request.subAgentName}</span>
+          </span>
+        )}
       </div>
       <div className="space-y-2.5 p-3.5 text-xs">
         {request.description && (
@@ -418,10 +520,14 @@ export const ThreadView: React.FC = () => {
     pendingPermissions,
     skills,
     kiroEnv,
+    rightPanelOpen,
+    rightPanelTab,
+    selectedSubAgentId,
     addProjectViaPicker,
     sendPrompt,
     resolvePermission,
     injectComposerText,
+    openSubAgentInPanel,
     refreshKiroEnv,
     setLoginModalOpen,
   } = useAppStore();
@@ -433,6 +539,14 @@ export const ThreadView: React.FC = () => {
   const activeProject = projects.find((p) => p.id === (activeThread?.projectId || activeProjectId)) || null;
   const items = activeThread ? timelines[activeThread.id] || [] : [];
   const permissions = activeThread ? pendingPermissions[activeThread.id] || [] : [];
+  const subAgentMap = useMemo(() => {
+    const map = new Map<string, SubAgentViewData>();
+    for (const sa of deriveSubAgents(items)) {
+      map.set(sa.id, sa);
+      map.set(sa.subtaskId, sa);
+    }
+    return map;
+  }, [items]);
 
   const handleQuickLogin = () => {
     setLoginModalOpen(true);
@@ -615,9 +729,27 @@ export const ThreadView: React.FC = () => {
       ) : (
         <div className="mx-auto max-w-[760px] pb-6">
           {items.map((item) => {
+            if (isHiddenSubAgentChildItem(item)) return null;
             if (item.kind === 'user') return <UserBubble key={item.id} text={item.text} />;
             if (item.kind === 'assistant') return <AssistantBubble key={item.id} item={item} />;
-            if (item.kind === 'tool_call') return <ToolCallCard key={item.id} item={item} />;
+            if (item.kind === 'tool_call') {
+              if (isSubAgentToolCall(item)) {
+                const sa = subAgentMap.get(item.id) || subAgentMap.get(item.agentSubtaskId || item.toolCallId);
+                if (sa) {
+                  return (
+                    <SubAgentTimelineCard
+                      key={item.id}
+                      agent={sa}
+                      isSelectedInPanel={
+                        rightPanelOpen && rightPanelTab === 'subagents' && selectedSubAgentId === sa.subtaskId
+                      }
+                      onInspect={(subtaskId) => openSubAgentInPanel(subtaskId)}
+                    />
+                  );
+                }
+              }
+              return <ToolCallCard key={item.id} item={item} />;
+            }
             if (item.kind === 'plan') return <PlanCard key={item.id} item={item} />;
             return (
               <div

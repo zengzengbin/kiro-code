@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FileDiff, FolderTree, PanelRightClose } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, FileDiff, FolderTree, PanelRightClose } from 'lucide-react';
 import { Composer } from '@/components/Composer';
 import { DiffPanel } from '@/components/DiffPanel';
 import { FilesPanel } from '@/components/FilesPanel';
@@ -7,6 +7,7 @@ import { LoginModal } from '@/components/LoginModal';
 import { SettingsModal } from '@/components/SettingsModal';
 import { Sidebar } from '@/components/Sidebar';
 import { StorageModal } from '@/components/StorageModal';
+import { SubAgentsPanel } from '@/components/SubAgentsPanel';
 import { TerminalPanel } from '@/components/TerminalPanel';
 import { ThreadView } from '@/components/ThreadView';
 import { TitleBar } from '@/components/TitleBar';
@@ -134,6 +135,8 @@ export const App: React.FC = () => {
     sidebarOpen,
     rightPanelOpen,
     rightPanelTab,
+    activeThreadId,
+    timelines,
     terminalOpen,
     settingsOpen,
     loginModalOpen,
@@ -167,6 +170,16 @@ export const App: React.FC = () => {
     axis: 'x',
     invert: true,
   });
+
+  const activeSubAgentCount = useMemo(() => {
+    if (!activeThreadId) return 0;
+    const list = timelines[activeThreadId] || [];
+    return list.filter(
+      (i) =>
+        i.kind === 'tool_call' &&
+        (i.isSubAgent || /^Sub-agent:\s*/i.test(i.title) || i.toolCallId.startsWith('invoke_subagent_'))
+    ).length;
+  }, [activeThreadId, timelines]);
 
   const terminalResize = useAppleResizable({
     storageKey: 'kiro.ui.terminalHeight',
@@ -355,6 +368,23 @@ export const App: React.FC = () => {
                   <FolderTree className="h-3.5 w-3.5" />
                   <span>文件</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelTab('subagents')}
+                  className={`apple-press flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 ${
+                    rightPanelTab === 'subagents'
+                      ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  <span>子 Agent</span>
+                  {activeSubAgentCount > 0 && (
+                    <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 font-mono text-[10px] tabular-nums">
+                      {activeSubAgentCount}
+                    </span>
+                  )}
+                </button>
               </div>
               <button
                 type="button"
@@ -367,7 +397,13 @@ export const App: React.FC = () => {
             </div>
 
             <div className="min-h-0 flex-1 overflow-hidden">
-              {rightPanelTab === 'diff' ? <DiffPanel /> : <FilesPanel />}
+              {rightPanelTab === 'diff' ? (
+                <DiffPanel />
+              ) : rightPanelTab === 'files' ? (
+                <FilesPanel />
+              ) : (
+                <SubAgentsPanel />
+              )}
             </div>
           </aside>
         )}

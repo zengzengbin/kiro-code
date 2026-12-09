@@ -103,7 +103,7 @@ export interface KiroDesktopApi {
   listDirectory: (rootDir: string, relDir?: string) => Promise<WorkspaceFileEntry[]>;
   searchFiles: (rootDir: string, query: string) => Promise<string[]>;
   readFilePreview: (rootDir: string, relPath: string) => Promise<{ content: string; truncated: boolean }>;
-  openPathInExplorer: (targetPath: string) => Promise<void>;
+  openPathInExplorer: (targetPath: string) => Promise<string>;
 
   // Integrated Terminal
   createTerminal: (cwd: string, cols?: number, rows?: number) => Promise<string>;

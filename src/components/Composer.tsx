@@ -569,6 +569,7 @@ export const Composer: React.FC = () => {
     : 0;
   const autoCompactThreshold = ctxUsage?.autoCompactThreshold || 95;
   const autoCompactTriggerK = Math.round((effectiveLimitTokens * (autoCompactThreshold / 100)) / 1000);
+  const compactionCount = Math.max(activeThread.compactionCount || 0, ctxUsage?.compactionCount || 0);
 
   const applyCustomCtxLimit = () => {
     const numK = Number.parseFloat(customCtxInputK);
@@ -860,13 +861,23 @@ export const Composer: React.FC = () => {
                   if (!contextPopoverOpen) updateCtxPopoverPos();
                   setContextPopoverOpen((v) => !v);
                 }}
-                title="查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩"
+                title={
+                  compactionCount > 0
+                    ? `查看当前会话上下文占用（已压缩 ${compactionCount} 次）、调整上限与 95% 自动压缩`
+                    : '查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩'
+                }
                 className="apple-press flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)]/75 px-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ContextRing pct={ctxPct} />
                 <span>
                   {ctxPct < 10 ? ctxPct.toFixed(1) : Math.round(ctxPct)}% · {formatCtxWindow(effectiveLimitTokens)}
                 </span>
+                {compactionCount > 0 && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/12 px-1.5 py-0.2 font-sans text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+                    <Minimize2 className="h-2.5 w-2.5" />
+                    <span>已压缩 {compactionCount} 次</span>
+                  </span>
+                )}
               </button>
 
               {contextPopoverOpen && (
@@ -879,8 +890,16 @@ export const Composer: React.FC = () => {
                   }}
                   className="apple-popover apple-glass fixed z-50 w-80 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95 p-4 text-xs"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[var(--text-primary)]">上下文上限与实时占用</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-[var(--text-primary)]">上下文上限与实时占用</span>
+                      {compactionCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+                          <Minimize2 className="h-2.5 w-2.5" />
+                          <span>已压缩 {compactionCount} 次</span>
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => setContextPopoverOpen(false)}

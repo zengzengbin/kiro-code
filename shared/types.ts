@@ -37,6 +37,8 @@ export interface Thread {
   autoTitled?: boolean;
   acpSessionId?: string;
   creditsUsed?: number;
+  /** Number of times context compaction has occurred in this session */
+  compactionCount?: number;
   lastError?: string;
 }
 
@@ -61,6 +63,7 @@ export interface ThreadContextUsage {
   effectiveLimitTokens: number;
   effectivePercentage: number;
   autoCompactThreshold: number;
+  compactionCount?: number;
   breakdown: {
     contextFiles: ContextBreakdownCategory & { items: ContextFileItem[] };
     tools: ContextBreakdownCategory & { builtinTokens: number; mcpTokens: number };
@@ -189,6 +192,14 @@ export type TimelineItem =
       rawOutput?: string;
       locations?: ToolLocation[];
       diffs?: ToolDiffBlock[];
+      /** True when this tool_call is a Sub-agent invocation root card */
+      isSubAgent?: boolean;
+      /** Kiro _meta.kiro.agentSubtaskId linking parent sub-agent and its internal steps */
+      agentSubtaskId?: string;
+      /** Streamed internal thinking belonging to this sub-agent */
+      subAgentThinking?: string;
+      /** Streamed intermediate text belonging to this sub-agent */
+      subAgentText?: string;
       createdAt: number;
       updatedAt: number;
     }
@@ -196,6 +207,7 @@ export type TimelineItem =
       id: string;
       kind: 'plan';
       entries: PlanEntry[];
+      agentSubtaskId?: string;
       createdAt: number;
       updatedAt: number;
     }
@@ -222,6 +234,8 @@ export interface PermissionRequest {
   description?: string;
   toolKind?: string;
   rawInput?: string;
+  subAgentId?: string;
+  subAgentName?: string;
   options: PermissionOption[];
   createdAt: number;
 }
@@ -351,6 +365,7 @@ export interface ThreadStreamEvent {
     | 'models_updated'
     | 'effort_updated'
     | 'context_usage'
+    | 'compaction_updated'
     | 'credit_usage'
     | 'turn_complete'
     | 'error'

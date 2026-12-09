@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ChevronDown,
@@ -75,6 +75,46 @@ export const Sidebar: React.FC = () => {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    folderPath: string;
+    thread?: Thread;
+  } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    const closeMenu = () => setContextMenu(null);
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', closeMenu);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', closeMenu);
+    };
+  }, [contextMenu]);
+
+  const handleOpenFolder = async (folderPath: string) => {
+    setContextMenu(null);
+    try {
+      const errMsg = await window.kiroApi.openPathInExplorer(folderPath);
+      if (errMsg) {
+        showToast(`无法打开文件夹：${errMsg}`, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const archivedCount = useMemo(() => threads.filter((t) => Boolean(t.archivedAt)).length, [threads]);
 
@@ -160,7 +200,10 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Projects & Threads Tree */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-2.5 py-1.5">
+      <div
+        onScroll={() => contextMenu && setContextMenu(null)}
+        className="flex-1 space-y-3 overflow-y-auto px-2.5 py-1.5"
+      >
         {projects.length === 0 ? (
           <div className="mt-8 px-3 text-center">
             <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-muted)] shadow-2xs">
@@ -186,7 +229,18 @@ export const Sidebar: React.FC = () => {
             return (
               <div key={project.id} className="space-y-1">
                 {/* Project Section Header */}
-                <div className="group flex items-center justify-between rounded-lg px-1.5 py-1 text-xs font-semibold tracking-[-0.01em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]">
+                <div
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu({
+                      x: Math.min(e.clientX, Math.max(16, window.innerWidth - 190)),
+                      y: Math.min(e.clientY, Math.max(16, window.innerHeight - 120)),
+                      folderPath: project.path,
+                    });
+                  }}
+                  className="group flex items-center justify-between rounded-lg px-1.5 py-1 text-xs font-semibold tracking-[-0.01em] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]"
+                >
                   <button
                     type="button"
                     onClick={() => setCollapsed((c) => ({ ...c, [project.id]: !c[project.id] }))}
@@ -249,6 +303,16 @@ export const Sidebar: React.FC = () => {
                           <div
                             key={thread.id}
                             onClick={() => !isEditing && void selectThread(thread.id)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setContextMenu({
+                                x: Math.min(e.clientX, Math.max(16, window.innerWidth - 190)),
+                                y: Math.min(e.clientY, Math.max(16, window.innerHeight - 210)),
+                                folderPath: thread.worktreePath || thread.cwd || project.path,
+                                thread,
+                              });
+                            }}
                             className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition ${
                               isActive
                                 ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs ring-1 ring-black/[0.04] dark:bg-[var(--bg-active)] dark:ring-white/[0.06]'
@@ -423,6 +487,84 @@ export const Sidebar: React.FC = () => {
           );
         })()}
       </div>
+
+      {/* Right-Click Context Menu for Conversations & Projects */}
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          style={{
+            left: `${contextMenu.x}px`,
+            top: `${contextMenu.y}px`,
+            ['--popover-origin' as string]: 'top left',
+          }}
+          className="apple-popover apple-glass fixed z-50 min-w-[172px] overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95 p-1 text-xs shadow-lg"
+        >
+          <button
+            type="button"
+            onClick={() => void handleOpenFolder(contextMenu.folderPath)}
+            title={contextMenu.folderPath}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+            <span>打开文件夹</span>
+          </button>
+
+          {contextMenu.thread && (
+            <>
+              <div className="my-1 h-px bg-[var(--border-color)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  const tid = contextMenu.thread!.id;
+                  setContextMenu(null);
+                  void autoTitleThread(tid);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                <span>智能重命名</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.thread!;
+                  setContextMenu(null);
+                  setEditingThreadId(target.id);
+                  setEditingTitle(target.title);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              >
+                <Pencil className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                <span>重命名</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const tid = contextMenu.thread!.id;
+                  setContextMenu(null);
+                  void archiveThread(tid);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              >
+                <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                <span>归档会话</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.thread!;
+                  setContextMenu(null);
+                  void deleteThread(target.id, target.mode === 'worktree');
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-400"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{contextMenu.thread.mode === 'worktree' ? '删除并清理 Worktree' : '删除会话'}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </aside>
   );
 };

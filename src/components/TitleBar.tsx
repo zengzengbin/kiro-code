@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bot,
   Coins,
   Copy,
   FileDiff,
   FolderTree,
   GitBranch,
+  Loader2,
   Minus,
   Moon,
   PanelLeft,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
+import { deriveSubAgents } from '@/utils/subAgents';
 
 function formatCompactCount(n: number): string {
   if (n >= 100_000) return `${Math.round(n / 1000)}k`;
@@ -33,6 +36,7 @@ export const TitleBar: React.FC = () => {
   const {
     projects,
     threads,
+    timelines,
     activeProjectId,
     activeThreadId,
     gitStatus,
@@ -45,6 +49,7 @@ export const TitleBar: React.FC = () => {
     terminalOpen,
     setSidebarOpen,
     setRightPanelOpen,
+    openSubAgentInPanel,
     setTerminalOpen,
     setSettingsOpen,
     setLoginModalOpen,
@@ -79,6 +84,14 @@ export const TitleBar: React.FC = () => {
   const hasGitChanges = Boolean(gitStatus && gitStatus.files.length > 0);
   const diffActive = rightPanelOpen && rightPanelTab === 'diff';
   const filesActive = rightPanelOpen && rightPanelTab === 'files';
+  const subAgentsActive = rightPanelOpen && rightPanelTab === 'subagents';
+
+  const subAgents = useMemo(
+    () => (activeThread ? deriveSubAgents(timelines[activeThread.id] || []) : []),
+    [activeThread, timelines]
+  );
+  const runningSubAgents = subAgents.filter((a) => a.status === 'in_progress' || a.status === 'pending');
+  const failedSubAgents = subAgents.filter((a) => a.status === 'failed');
 
   return (
     <header className="titlebar-drag apple-glass relative z-20 flex h-11 shrink-0 select-none items-center border-b border-[var(--border-color)] bg-[var(--bg-titlebar)] pl-2.5 pr-0 text-xs">
@@ -170,6 +183,47 @@ export const TitleBar: React.FC = () => {
           </button>
         )}
 
+        {/* Sub-Agent Live Status Capsule (surfaces automatically when thread delegates sub-agents) */}
+        {subAgents.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              const target =
+                runningSubAgents[runningSubAgents.length - 1] || subAgents[subAgents.length - 1];
+              if (subAgentsActive) {
+                setRightPanelOpen(false);
+              } else {
+                openSubAgentInPanel(target?.subtaskId || null);
+              }
+            }}
+            title={
+              runningSubAgents.length > 0
+                ? `${runningSubAgents.length} 个子 Agent 正在工作（点击查看实时进度）`
+                : `共 ${subAgents.length} 个子 Agent 已结束（点击在右侧栏查看详情）`
+            }
+            className={`apple-press flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium ${
+              runningSubAgents.length > 0
+                ? 'animate-pulse border-blue-500/35 bg-blue-500/12 text-blue-700 hover:bg-blue-500/18 dark:text-blue-300'
+                : failedSubAgents.length > 0
+                ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/16 dark:text-rose-300'
+                : 'border-emerald-500/25 bg-emerald-500/8 text-emerald-700 hover:bg-emerald-500/14 dark:text-emerald-300'
+            }`}
+          >
+            {runningSubAgents.length > 0 ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            ) : (
+              <Bot className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>
+              {runningSubAgents.length > 0
+                ? `${runningSubAgents.length} 个子 Agent 运行中`
+                : failedSubAgents.length > 0
+                ? `子 Agent ${failedSubAgents.length} 失败`
+                : `${subAgents.length} 个子 Agent 已完成`}
+            </span>
+          </button>
+        )}
+
         {/* Compact Credits Pill */}
         <button
           type="button"
@@ -236,6 +290,25 @@ export const TitleBar: React.FC = () => {
           >
             <FolderTree className="h-3.5 w-3.5 shrink-0" />
             <span>文件</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen(!subAgentsActive, 'subagents')}
+            className={`apple-press flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11.5px] ${
+              subAgentsActive
+                ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-2xs'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+            title="切换子 Agent 工作视图面板"
+          >
+            <Bot className="h-3.5 w-3.5 shrink-0" />
+            <span>子 Agent</span>
+            {subAgents.length > 0 && (
+              <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+                {subAgents.length}
+              </span>
+            )}
           </button>
 
           <button

@@ -22,7 +22,7 @@ import type {
   UsageSummary,
 } from '@shared/types';
 
-export type RightPanelTab = 'diff' | 'files';
+export type RightPanelTab = 'diff' | 'files' | 'subagents';
 
 interface AppStoreState {
   initialized: boolean;
@@ -56,6 +56,7 @@ interface AppStoreState {
   sidebarOpen: boolean;
   rightPanelOpen: boolean;
   rightPanelTab: RightPanelTab;
+  selectedSubAgentId: string | null;
   terminalOpen: boolean;
   settingsOpen: boolean;
   loginModalOpen: boolean;
@@ -111,6 +112,8 @@ interface AppStoreState {
   setSidebarOpen: (open: boolean) => void;
   setRightPanelOpen: (open: boolean, tab?: RightPanelTab) => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
+  openSubAgentInPanel: (subtaskId?: string | null) => void;
+  setSelectedSubAgentId: (subtaskId: string | null) => void;
   setTerminalOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setLoginModalOpen: (open: boolean) => void;
@@ -176,6 +179,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   sidebarOpen: true,
   rightPanelOpen: false,
   rightPanelTab: 'diff',
+  selectedSubAgentId: null,
   terminalOpen: false,
   settingsOpen: false,
   loginModalOpen: false,
@@ -567,9 +571,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       get().showToast('已重置当前会话');
       return;
     }
+    if (trimmed === '/compact') {
+      await get().compactSession(threadId);
+      return;
+    }
     if (trimmed === '/diff') {
       set({ rightPanelOpen: true, rightPanelTab: 'diff' });
       void get().refreshGitStatus();
+      return;
+    }
+    if (trimmed === '/subagents') {
+      set({ rightPanelOpen: true, rightPanelTab: 'subagents' });
       return;
     }
     if (trimmed === '/files') {
@@ -628,6 +640,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resetSession: async (threadId) => {
     await window.kiroApi.resetSession(threadId);
     set((s) => ({
+      threads: s.threads.map((t) => (t.id === threadId ? { ...t, compactionCount: 0 } : t)),
+      threadContextUsage: { ...s.threadContextUsage, [threadId]: null },
       timelines: { ...s.timelines, [threadId]: [] },
       queues: { ...s.queues, [threadId]: [] },
       pendingPermissions: { ...s.pendingPermissions, [threadId]: [] },
@@ -661,6 +675,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setRightPanelOpen: (open, tab) =>
     set((s) => ({ rightPanelOpen: open, rightPanelTab: tab || s.rightPanelTab })),
   setRightPanelTab: (tab) => set({ rightPanelTab: tab, rightPanelOpen: true }),
+  openSubAgentInPanel: (subtaskId) =>
+    set((s) => ({
+      rightPanelOpen: true,
+      rightPanelTab: 'subagents',
+      selectedSubAgentId: subtaskId !== undefined ? subtaskId : s.selectedSubAgentId,
+    })),
+  setSelectedSubAgentId: (subtaskId) => set({ selectedSubAgentId: subtaskId }),
   setTerminalOpen: (open) => set({ terminalOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setLoginModalOpen: (open) => set({ loginModalOpen: open }),
@@ -837,7 +858,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const usage = payload as ThreadContextUsage;
       set((s) => ({
         threadContextUsage: { ...s.threadContextUsage, [threadId]: usage },
+        threads:
+          typeof usage.compactionCount === 'number'
+            ? s.threads.map((t) => (t.id === threadId ? { ...t, compactionCount: usage.compactionCount } : t))
+            : s.threads,
       }));
+      return;
+    }
+
+    if (type === 'compaction_updated') {
+      const { compactionCount } = payload as { compactionCount: number };
+      set((s) => {
+        const prevUsage = s.threadContextUsage[threadId];
+        return {
+          threads: s.threads.map((t) => (t.id === threadId ? { ...t, compactionCount } : t)),
+          threadContextUsage: prevUsage
+            ? { ...s.threadContextUsage, [threadId]: { ...prevUsage, compactionCount } }
+            : s.threadContextUsage,
+        };
+      });
       return;
     }
 

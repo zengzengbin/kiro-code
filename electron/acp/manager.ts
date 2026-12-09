@@ -42,6 +42,7 @@ interface ThreadRuntime {
   contextUsage: ThreadContextUsage | null;
   autoCompacting: boolean;
   lastAutoCompactAt: number;
+  lastCompactionCountedAt: number;
   initializingConfig: boolean;
   /** Last time this runtime started or finished a turn; used to reclaim idle kiro-cli processes */
   lastActivityAt: number;
@@ -263,6 +264,7 @@ export class AcpSessionManager {
       contextUsage: existing?.contextUsage || null,
       autoCompacting: false,
       lastAutoCompactAt: 0,
+      lastCompactionCountedAt: existing?.lastCompactionCountedAt || 0,
       initializingConfig: true,
       lastActivityAt: Date.now(),
     };
@@ -406,13 +408,15 @@ export class AcpSessionManager {
       this.runtimes.delete(threadId);
     }
     // /clear must start a brand-new ACP session, not resume the old one
-    this.store.updateThread(threadId, { acpSessionId: undefined });
+    this.store.updateThread(threadId, { acpSessionId: undefined, compactionCount: 0 });
     this.store.clearTimeline(threadId);
     this.setThreadStatus(threadId, 'idle');
+    this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: 0 } });
   }
 
   async switchAgent(threadId: string, agentName: string): Promise<void> {
-    this.store.updateThread(threadId, { agentName, acpSessionId: undefined });
+    this.store.updateThread(threadId, { agentName, acpSessionId: undefined, compactionCount: 0 });
+    this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: 0 } });
     const rt = this.runtimes.get(threadId);
     if (rt) {
       rt.client.dispose();
@@ -465,10 +469,33 @@ export class AcpSessionManager {
     }
   }
 
+  private recordCompaction(threadId: string, rt?: ThreadRuntime): number {
+    const now = Date.now();
+    const current = this.store.getThread(threadId)?.compactionCount || 0;
+    if (rt && now - rt.lastCompactionCountedAt < 3000) {
+      return current;
+    }
+    if (rt) {
+      rt.lastCompactionCountedAt = now;
+    }
+    const nextCount = current + 1;
+    this.store.updateThread(threadId, { compactionCount: nextCount });
+    if (rt?.contextUsage) {
+      rt.contextUsage = { ...rt.contextUsage, compactionCount: nextCount, updatedAt: now };
+      this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
+    }
+    this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: nextCount } });
+    return nextCount;
+  }
+
   async compactSession(threadId: string): Promise<boolean> {
     const rt = this.runtimes.get(threadId);
     if (!rt?.client.isAlive) return false;
-    return rt.client.compactSession();
+    const ok = await rt.client.compactSession();
+    if (ok) {
+      this.recordCompaction(threadId, rt);
+    }
+    return ok;
   }
 
   private maybeScheduleAutoTitle(threadId: string, latestUserText: string): void {
@@ -571,6 +598,7 @@ export class AcpSessionManager {
         effectiveLimitTokens: effectiveLimit,
         effectivePercentage: effectivePct,
         autoCompactThreshold: this.store.getSettings().autoCompactThresholdPercent || 95,
+        compactionCount: updated?.compactionCount || 0,
         updatedAt: Date.now(),
       };
       this.emit({ threadId, type: 'context_usage', payload: rt.contextUsage });
@@ -591,13 +619,14 @@ export class AcpSessionManager {
     try {
       const ok = await rt.client.compactSession();
       if (ok) {
+        const count = this.recordCompaction(threadId, rt);
         const usedK = Math.round(rt.contextUsage.totalTokens / 1000);
         const limitK = Math.round(rt.contextUsage.effectiveLimitTokens / 1000);
         const notice: TimelineItem = {
           id: crypto.randomUUID(),
           kind: 'system',
           level: 'info',
-          text: `上下文已达 ${rt.contextUsage.effectivePercentage.toFixed(1)}%（${usedK}K / ${limitK}K），达到 ${threshold}% 阈值，已自动触发 Kiro 上下文压缩。`,
+          text: `上下文已达 ${rt.contextUsage.effectivePercentage.toFixed(1)}%（${usedK}K / ${limitK}K），达到 ${threshold}% 阈值，已自动触发 Kiro 上下文压缩（累计第 ${count} 次）。`,
           createdAt: Date.now(),
         };
         this.store.upsertTimelineItem(threadId, notice);
@@ -833,14 +862,48 @@ export class AcpSessionManager {
     rt.activeAssistantId = null;
   }
 
+  private appendToSubAgentStream(
+    threadId: string,
+    agentSubtaskId: string,
+    field: 'subAgentText' | 'subAgentThinking',
+    chunk: string
+  ): boolean {
+    const list = this.store.getTimeline(threadId);
+    const parent = list.find(
+      (i): i is Extract<TimelineItem, { kind: 'tool_call' }> =>
+        i.kind === 'tool_call' && Boolean(i.isSubAgent) && i.agentSubtaskId === agentSubtaskId
+    );
+    if (!parent) return false;
+    const updated: Extract<TimelineItem, { kind: 'tool_call' }> = {
+      ...parent,
+      [field]: `${parent[field] || ''}${chunk}`,
+      updatedAt: Date.now(),
+    };
+    this.store.upsertTimelineItem(threadId, updated);
+    this.emit({ threadId, type: 'timeline_upsert', payload: updated });
+    return true;
+  }
+
   private handleSessionUpdate(threadId: string, params: Record<string, unknown>): void {
     const update = (params.update || params) as Record<string, unknown>;
     const kind = String(update.sessionUpdate || update.type || '');
     const rt = this.runtimes.get(threadId);
+    const updateKiroMeta = ((update._meta as Record<string, unknown> | undefined)?.kiro || {}) as Record<
+      string,
+      unknown
+    >;
+    const agentSubtaskId =
+      typeof updateKiroMeta.agentSubtaskId === 'string' && updateKiroMeta.agentSubtaskId
+        ? updateKiroMeta.agentSubtaskId
+        : undefined;
 
     if (kind === 'agent_message_chunk') {
       const chunk = extractTextFromContent(update.content);
       if (!chunk) return;
+      if (agentSubtaskId) {
+        this.appendToSubAgentStream(threadId, agentSubtaskId, 'subAgentText', chunk);
+        return;
+      }
       const assistant = this.ensureActiveAssistant(threadId);
       const now = Date.now();
       if (assistant.thinkingStartedAt && assistant.thinkingDurationMs === undefined) {
@@ -864,6 +927,10 @@ export class AcpSessionManager {
     if (kind === 'agent_thought_chunk') {
       const chunk = extractTextFromContent(update.content);
       if (!chunk) return;
+      if (agentSubtaskId) {
+        this.appendToSubAgentStream(threadId, agentSubtaskId, 'subAgentThinking', chunk);
+        return;
+      }
       const assistant = this.ensureActiveAssistant(threadId);
       const now = Date.now();
       if (!assistant.thinkingStartedAt) {
@@ -885,15 +952,23 @@ export class AcpSessionManager {
     }
 
     if (kind === 'tool_call' || kind === 'tool_call_update') {
-      // Close current streaming assistant bubble before tool card so chronological order stays clean
-      if (kind === 'tool_call') {
-        this.finalizeActiveAssistant(threadId);
-      }
       const toolCallId = String(update.toolCallId || crypto.randomUUID());
       const list = this.store.getTimeline(threadId);
       const existing = list.find(
         (i): i is Extract<TimelineItem, { kind: 'tool_call' }> => i.kind === 'tool_call' && i.toolCallId === toolCallId
       );
+      const title =
+        typeof update.title === 'string' && update.title ? update.title : existing?.title || '工具调用';
+      const isSubAgent = Boolean(
+        existing?.isSubAgent ||
+          updateKiroMeta.kind === 'agent-subtask' ||
+          /^Sub-agent:\s*/i.test(title) ||
+          toolCallId.startsWith('invoke_subagent_')
+      );
+      // Close current streaming main assistant bubble only for top-level tool cards (including sub-agent root card)
+      if (kind === 'tool_call' && (!agentSubtaskId || isSubAgent)) {
+        this.finalizeActiveAssistant(threadId);
+      }
 
       const locations: ToolLocation[] | undefined = Array.isArray(update.locations)
         ? (update.locations as Array<{ path?: string; line?: number }>)
@@ -911,18 +986,23 @@ export class AcpSessionManager {
           ? rawStatus
           : 'in_progress';
 
+      const resolvedSubtaskId = agentSubtaskId ?? existing?.agentSubtaskId;
       const now = Date.now();
       const item: Extract<TimelineItem, { kind: 'tool_call' }> = {
         id: existing?.id || `tc-${toolCallId}`,
         kind: 'tool_call',
         toolCallId,
-        title: typeof update.title === 'string' && update.title ? update.title : existing?.title || '工具调用',
+        title,
         toolKind: typeof update.kind === 'string' ? update.kind : existing?.toolKind,
         status,
         rawInput: rawIn ?? existing?.rawInput,
         rawOutput: rawOut ?? existing?.rawOutput,
         locations,
         diffs: diffs.length > 0 ? diffs : existing?.diffs,
+        ...(isSubAgent ? { isSubAgent: true } : {}),
+        ...(resolvedSubtaskId ? { agentSubtaskId: resolvedSubtaskId } : {}),
+        ...(existing?.subAgentThinking ? { subAgentThinking: existing.subAgentThinking } : {}),
+        ...(existing?.subAgentText ? { subAgentText: existing.subAgentText } : {}),
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };
@@ -940,12 +1020,15 @@ export class AcpSessionManager {
           e.status === 'completed' || e.status === 'in_progress' ? e.status : 'pending',
       }));
       const list = this.store.getTimeline(threadId);
-      const lastPlan = [...list].reverse().find((i) => i.kind === 'plan');
+      const lastPlan = [...list]
+        .reverse()
+        .find((i): i is Extract<TimelineItem, { kind: 'plan' }> => i.kind === 'plan' && i.agentSubtaskId === agentSubtaskId);
       const now = Date.now();
       const item: Extract<TimelineItem, { kind: 'plan' }> = {
         id: lastPlan?.id || crypto.randomUUID(),
         kind: 'plan',
         entries,
+        ...(agentSubtaskId ? { agentSubtaskId } : {}),
         createdAt: lastPlan?.createdAt || now,
         updatedAt: now,
       };
@@ -1050,6 +1133,7 @@ export class AcpSessionManager {
           effectiveLimitTokens: effectiveLimit,
           effectivePercentage: effectivePct,
           autoCompactThreshold,
+          compactionCount: this.store.getThread(threadId)?.compactionCount || 0,
           breakdown: {
             contextFiles,
             tools,
@@ -1068,6 +1152,17 @@ export class AcpSessionManager {
           }
         }
         this.emit({ threadId, type: 'context_usage', payload: nextUsage });
+        return;
+      }
+
+      // Track Kiro CLI native automatic context summarization / compaction completion
+      const compactionObj = (kiroMeta.compaction || kiroMeta.summarization) as Record<string, unknown> | undefined;
+      const compactionStatus = String(compactionObj?.status || kiroMeta.compactionStatus || kiroMeta.status || '');
+      if (
+        (/compaction|summariz/i.test(metaKind) || Boolean(compactionObj)) &&
+        (compactionStatus === 'completed' || compactionStatus === 'summarized' || metaKind === 'compaction_completed')
+      ) {
+        this.recordCompaction(threadId, rt);
         return;
       }
 
@@ -1157,6 +1252,18 @@ export class AcpSessionManager {
       }
     }
 
+    const permKiroMeta = ((params._meta as Record<string, unknown> | undefined)?.kiro || {}) as Record<
+      string,
+      unknown
+    >;
+    const requesterSubagent = (
+      (permKiroMeta.requester as Record<string, unknown> | undefined)?.subagent as Record<string, unknown> | undefined
+    );
+    const subAgentId =
+      typeof requesterSubagent?.agentSubtaskId === 'string' ? requesterSubagent.agentSubtaskId : undefined;
+    const subAgentName =
+      typeof requesterSubagent?.agentName === 'string' ? requesterSubagent.agentName : undefined;
+
     const requestId = crypto.randomUUID();
     const request: PermissionRequest = {
       requestId,
@@ -1167,6 +1274,8 @@ export class AcpSessionManager {
       description: extractTextFromContent(toolCall.content) || undefined,
       toolKind,
       rawInput: safeStringify(toolCall.rawInput),
+      ...(subAgentId ? { subAgentId } : {}),
+      ...(subAgentName ? { subAgentName } : {}),
       options,
       createdAt: Date.now(),
     };
