@@ -3,6 +3,7 @@ import type {
   ActiveRunningThreadSummary,
   AppSettings,
   CleanupResult,
+  CompactSessionResult,
   GitStatusSummary,
   GitWorktreeInfo,
   ImageAttachmentInput,
@@ -75,13 +76,14 @@ export interface KiroDesktopApi {
     currentEffort?: string;
     contextUsage: ThreadContextUsage | null;
     pendingPermissions: PermissionRequest[];
+    isCompacting: boolean;
   }>;
   switchAgent: (threadId: string, agentName: string) => Promise<void>;
   switchModel: (threadId: string, modelId: string) => Promise<void>;
   switchEffort: (threadId: string, effortLevel: string) => Promise<void>;
   setThreadContextLimit: (threadId: string, limitTokens: number | null) => Promise<Thread | undefined>;
   autoTitleThread: (threadId: string) => Promise<{ title?: string; modelId?: string }>;
-  compactSession: (threadId: string) => Promise<boolean>;
+  compactSession: (threadId: string) => Promise<CompactSessionResult>;
   resolvePermission: (requestId: string, optionId: string | null) => Promise<void>;
 
   // Usage & Storage Maintenance

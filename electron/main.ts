@@ -877,6 +877,7 @@ function registerIpcHandlers(): void {
     ...acpManager.getEffortState(threadId),
     contextUsage: acpManager.getContextUsage(threadId),
     pendingPermissions: acpManager.getPendingPermissions(threadId),
+    isCompacting: acpManager.isCompacting(threadId),
   }));
   ipcMain.handle('acp:switchAgent', (_e, threadId: string, agentName: string) =>
     acpManager.switchAgent(threadId, agentName)

@@ -280,3 +280,88 @@ describe('AcpSessionManager active running thread detection for quit guard', () 
     }
   });
 });
+
+describe('AcpSessionManager compaction concurrency guard and status flow', () => {
+  it('blocks duplicate concurrent compaction, rejects busy turns, emits compacting status, and queues prompts during compaction', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-compact-guard-'));
+    try {
+      const store = new AppStore(tmp);
+      const now = Date.now();
+      store.upsertThread({
+        id: 't-cmp',
+        projectId: 'p1',
+        title: '压缩测试会话',
+        cwd: tmp,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const events: Array<{ type: string; payload: unknown }> = [];
+      const mgr = new AcpSessionManager(store, (ev) => events.push({ type: ev.type, payload: ev.payload }));
+
+      // Not started yet
+      expect(await mgr.compactSession('t-cmp')).toEqual({ ok: false, reason: 'not_started' });
+
+      let resolveCompact!: (ok: boolean) => void;
+      let compactCallCount = 0;
+      const runtimes = (mgr as unknown as { runtimes: Map<string, Record<string, unknown>> }).runtimes;
+      const rt: Record<string, unknown> = {
+        client: {
+          dispose: () => {},
+          isAlive: true,
+          compactSession: () => {
+            compactCallCount += 1;
+            return new Promise<boolean>((resolve) => {
+              resolveCompact = resolve;
+            });
+          },
+        },
+        running: false,
+        autoCompacting: false,
+        lastAutoCompactAt: 0,
+        lastCompactionCountedAt: 0,
+        queue: [],
+      };
+      runtimes.set('t-cmp', rt);
+
+      // Start first compaction
+      const firstPromise = mgr.compactSession('t-cmp');
+      expect(mgr.isCompacting('t-cmp')).toBe(true);
+      expect(store.getThread('t-cmp')?.status).toBe('compacting');
+      expect(mgr.getActiveRunningThreads()).toEqual([
+        { threadId: 't-cmp', title: '压缩测试会话', status: 'compacting', queuedCount: 0 },
+      ]);
+
+      // Second concurrent click must be rejected without calling client.compactSession again
+      expect(await mgr.compactSession('t-cmp')).toEqual({ ok: false, reason: 'already_compacting' });
+      expect(compactCallCount).toBe(1);
+
+      // Prompts submitted while compacting must be queued instead of racing with RPC
+      const sendRes = await mgr.sendPrompt('t-cmp', '压缩完成后继续');
+      expect(sendRes.queued).toBe(true);
+      expect(mgr.getQueue('t-cmp')).toHaveLength(1);
+
+      // Prevent drainPromptQueue from actually spawning kiro-cli during unit test by clearing queue before resolve
+      (rt.queue as unknown[]).length = 0;
+
+      // Finish compaction
+      resolveCompact(true);
+      expect(await firstPromise).toEqual({ ok: true, compactionCount: 1 });
+      expect(mgr.isCompacting('t-cmp')).toBe(false);
+      expect(store.getThread('t-cmp')?.status).toBe('idle');
+      expect(store.getThread('t-cmp')?.compactionCount).toBe(1);
+      expect(events.some((e) => e.type === 'status' && (e.payload as { status: string }).status === 'compacting')).toBe(true);
+      expect(events.some((e) => e.type === 'status' && (e.payload as { status: string }).status === 'idle')).toBe(true);
+
+      // Busy turn must reject manual compaction
+      rt.running = true;
+      expect(await mgr.compactSession('t-cmp')).toEqual({ ok: false, reason: 'busy' });
+      expect(compactCallCount).toBe(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

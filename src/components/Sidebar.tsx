@@ -39,6 +39,14 @@ function StatusDot({ status }: { status: Thread['status'] }) {
       />
     );
   }
+  if (status === 'compacting') {
+    return (
+      <span
+        className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-indigo-500 ring-2 ring-indigo-500/25"
+        title="正在压缩上下文"
+      />
+    );
+  }
   if (status === 'error') {
     return <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" title="出错" />;
   }

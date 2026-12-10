@@ -74,8 +74,11 @@ export class AppStore {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       const threads = (parsed.threads || []).map((t) => ({
         ...t,
-        // Never restore stale running state across restarts
-        status: t.status === 'running' || t.status === 'waiting-approval' ? 'idle' : t.status,
+        // Never restore stale running/compacting state across restarts
+        status:
+          t.status === 'running' || t.status === 'waiting-approval' || t.status === 'compacting'
+            ? 'idle'
+            : t.status,
       }));
       const loadedQuota = parsed.settings?.quotaPlan;
       const isLegacyUnsyncedFree =
@@ -437,7 +440,7 @@ export class AppStore {
     const archived: Thread[] = [];
     for (const t of this.state.threads) {
       if (t.archivedAt) continue;
-      if (t.status === 'running' || t.status === 'waiting-approval') continue;
+      if (t.status === 'running' || t.status === 'waiting-approval' || t.status === 'compacting') continue;
       if (t.updatedAt < cutoff) {
         t.archivedAt = Date.now();
         archived.push(t);

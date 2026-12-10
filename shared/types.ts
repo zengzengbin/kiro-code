@@ -1,7 +1,15 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ThreadMode = 'local' | 'worktree';
 export type PermissionMode = 'ask' | 'auto-edit' | 'full-auto';
-export type ThreadStatus = 'idle' | 'running' | 'waiting-approval' | 'error';
+export type ThreadStatus = 'idle' | 'running' | 'waiting-approval' | 'compacting' | 'error';
+
+export type CompactRejectReason = 'not_started' | 'already_compacting' | 'busy' | 'failed';
+
+export interface CompactSessionResult {
+  ok: boolean;
+  reason?: CompactRejectReason;
+  compactionCount?: number;
+}
 
 export interface Project {
   id: string;

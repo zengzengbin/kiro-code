@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type {
   ActiveRunningThreadSummary,
+  CompactSessionResult,
   ImageAttachment,
   ImageAttachmentInput,
   KiroModelOption,
@@ -168,6 +169,10 @@ export class AcpSessionManager {
     return this.runtimes.get(threadId)?.models || [];
   }
 
+  isCompacting(threadId: string): boolean {
+    return Boolean(this.runtimes.get(threadId)?.autoCompacting);
+  }
+
   getContextUsage(threadId: string): ThreadContextUsage | null {
     const live = this.runtimes.get(threadId)?.contextUsage;
     if (live) return live;
@@ -261,15 +266,21 @@ export class AcpSessionManager {
           },
           onExit: (code) => {
             const rt = this.runtimes.get(thread.id);
-            if (rt && rt.running) {
+            if (rt && (rt.running || rt.autoCompacting)) {
+              const wasRunning = rt.running;
               rt.running = false;
-              this.finalizeActiveAssistant(thread.id);
+              rt.autoCompacting = false;
+              if (wasRunning) {
+                this.finalizeActiveAssistant(thread.id);
+              }
               if (code && code !== 0) {
                 const sysItem: TimelineItem = {
                   id: crypto.randomUUID(),
                   kind: 'system',
                   level: 'error',
-                  text: `kiro-cli acp 异常退出（code=${code}），本轮已中断；直接再次发送即可自动重连。`,
+                  text: wasRunning
+                    ? `kiro-cli acp 异常退出（code=${code}），本轮已中断；直接再次发送即可自动重连。`
+                    : `kiro-cli acp 在压缩上下文时异常退出（code=${code}），请重新发送消息以自动重连。`,
                   createdAt: Date.now(),
                 };
                 this.store.upsertTimelineItem(thread.id, sysItem);
@@ -407,7 +418,7 @@ export class AcpSessionManager {
     }
 
     const existing = this.runtimes.get(threadId);
-    if (existing?.running) {
+    if (existing?.running || existing?.autoCompacting) {
       const queuedItem: QueuedPrompt = {
         id: crypto.randomUUID(),
         threadId,
@@ -545,19 +556,54 @@ export class AcpSessionManager {
     return nextCount;
   }
 
-  async compactSession(threadId: string): Promise<boolean> {
+  private drainPromptQueue(threadId: string, rt: ThreadRuntime): void {
+    if (this.runtimes.get(threadId) !== rt) return;
+    if (rt.running || rt.autoCompacting || !rt.client.isAlive || rt.queue.length === 0) return;
+    const next = rt.queue.shift()!;
+    this.emitQueue(threadId, [...rt.queue]);
+    void this.executePromptTurn(threadId, next.text, next.images);
+  }
+
+  async compactSession(threadId: string): Promise<CompactSessionResult> {
     const rt = this.runtimes.get(threadId);
-    if (!rt?.client.isAlive) return false;
-    const prevCompacting = rt.autoCompacting;
+    if (!rt?.client.isAlive) {
+      return { ok: false, reason: 'not_started' };
+    }
+    if (rt.autoCompacting) {
+      return { ok: false, reason: 'already_compacting' };
+    }
+    if (rt.running || this.getPendingPermissions(threadId).length > 0) {
+      return { ok: false, reason: 'busy' };
+    }
+
     rt.autoCompacting = true;
+    this.setThreadStatus(threadId, 'compacting');
     try {
       const ok = await rt.client.compactSession();
-      if (ok) {
-        this.recordCompaction(threadId, rt);
+      if (!ok || this.runtimes.get(threadId) !== rt) {
+        return { ok: false, reason: 'failed' };
       }
-      return ok;
+      rt.lastAutoCompactAt = Date.now();
+      const count = this.recordCompaction(threadId, rt);
+      const notice: TimelineItem = {
+        id: crypto.randomUUID(),
+        kind: 'system',
+        level: 'info',
+        text: `已完成上下文压缩（累计第 ${count} 次）。`,
+        createdAt: Date.now(),
+      };
+      this.store.upsertTimelineItem(threadId, notice);
+      this.emit({ threadId, type: 'timeline_upsert', payload: notice });
+      return { ok: true, compactionCount: count };
     } finally {
-      rt.autoCompacting = prevCompacting;
+      rt.autoCompacting = false;
+      if (this.runtimes.get(threadId) === rt && !rt.running) {
+        const currentStatus = this.store.getThread(threadId)?.status;
+        if (currentStatus === 'compacting') {
+          this.setThreadStatus(threadId, 'idle');
+        }
+        this.drainPromptQueue(threadId, rt);
+      }
     }
   }
 
@@ -688,9 +734,10 @@ export class AcpSessionManager {
 
     rt.autoCompacting = true;
     rt.lastAutoCompactAt = Date.now();
+    this.setThreadStatus(threadId, 'compacting');
     try {
       const ok = await rt.client.compactSession();
-      if (ok) {
+      if (ok && this.runtimes.get(threadId) === rt) {
         const count = this.recordCompaction(threadId, rt);
         const usedK = Math.round(rt.contextUsage.totalTokens / 1000);
         const limitK = Math.round(rt.contextUsage.effectiveLimitTokens / 1000);
@@ -706,6 +753,13 @@ export class AcpSessionManager {
       }
     } finally {
       rt.autoCompacting = false;
+      if (this.runtimes.get(threadId) === rt && !rt.running) {
+        const currentStatus = this.store.getThread(threadId)?.status;
+        if (currentStatus === 'compacting') {
+          this.setThreadStatus(threadId, 'idle');
+        }
+        this.drainPromptQueue(threadId, rt);
+      }
     }
   }
 
@@ -921,10 +975,8 @@ export class AcpSessionManager {
 
     // Drain prompt queue if user queued follow-ups while running
     const latestRt = this.runtimes.get(threadId);
-    if (latestRt && !latestRt.running && latestRt.queue.length > 0) {
-      const next = latestRt.queue.shift()!;
-      this.emitQueue(threadId, [...latestRt.queue]);
-      void this.executePromptTurn(threadId, next.text, next.images);
+    if (latestRt) {
+      this.drainPromptQueue(threadId, latestRt);
     }
   }
 

@@ -7,6 +7,7 @@ import {
   Gauge,
   ImagePlus,
   ListOrdered,
+  Loader2,
   Minimize2,
   Shield,
   Slash,
@@ -603,6 +604,7 @@ export const Composer: React.FC = () => {
     threadEfforts,
     threadContextUsage,
     queues,
+    compactingThreads,
     composerDraftInjection,
     consumeComposerInjection,
     sendPrompt,
@@ -741,6 +743,8 @@ export const Composer: React.FC = () => {
   if (!activeThread) return activeProjectId ? <HomeComposer projectId={activeProjectId} /> : null;
 
   const isRunning = activeThread.status === 'running' || activeThread.status === 'waiting-approval';
+  const isCompacting = Boolean(compactingThreads?.[activeThread.id]) || activeThread.status === 'compacting';
+  const isQueueMode = isRunning || isCompacting;
   const queue = queues[activeThread.id] || [];
 
   const models = getClaude55Models(globalModels, threadModels[activeThread.id] || []);
@@ -938,7 +942,9 @@ export const Composer: React.FC = () => {
           <div className="mb-2 overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)]/80">
             <div className="flex items-center gap-1.5 border-b border-[var(--border-color)] px-3 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
               <ListOrdered className="h-3 w-3" />
-              <span>待发送队列 ({queue.length}) · 当前轮次结束后自动执行</span>
+              <span>
+                待发送队列 ({queue.length}) · {isCompacting ? '上下文压缩完成后自动执行' : '当前轮次结束后自动执行'}
+              </span>
             </div>
             <div className="divide-y divide-[var(--border-color)]">
               {queue.map((q, idx) => (
@@ -1014,9 +1020,11 @@ export const Composer: React.FC = () => {
             }}
             onKeyDown={handleKeyDown}
             placeholder={
-              isRunning
-                ? 'Kiro 正在执行，继续输入可加入发送队列…'
-                : '向 Kiro 下达开发指令… 输入 / 调用技能、@ 引用文件，或粘贴/拖入图片'
+              isCompacting
+                ? '正在压缩上下文，请稍等… 继续输入将加入发送队列，压缩完成后自动执行'
+                : isRunning
+                  ? 'Kiro 正在执行，继续输入可加入发送队列…'
+                  : '向 Kiro 下达开发指令… 输入 / 调用技能、@ 引用文件，或粘贴/拖入图片'
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -1139,21 +1147,37 @@ export const Composer: React.FC = () => {
                   setContextPopoverOpen((v) => !v);
                 }}
                 title={
-                  compactionCount > 0
-                    ? `查看当前会话上下文占用（已压缩 ${compactionCount} 次）、调整上限与 95% 自动压缩`
-                    : '查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩'
+                  isCompacting
+                    ? '正在压缩上下文，请稍等…'
+                    : compactionCount > 0
+                      ? `查看当前会话上下文占用（已压缩 ${compactionCount} 次）、调整上限与 95% 自动压缩`
+                      : '查看当前会话上下文占用、调整上限（256K/512K/1M 或自定义）与 95% 自动压缩'
                 }
-                className="apple-press flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-subtle)]/75 px-2.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className={`apple-press flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] tabular-nums transition ${
+                  isCompacting
+                    ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                    : 'border-[var(--border-color)] bg-[var(--bg-subtle)]/75 text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                }`}
               >
-                <ContextRing pct={ctxPct} />
+                {isCompacting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                ) : (
+                  <ContextRing pct={ctxPct} />
+                )}
                 <span>
                   {ctxPct < 10 ? ctxPct.toFixed(1) : Math.round(ctxPct)}% · {formatCtxWindow(effectiveLimitTokens)}
                 </span>
-                {compactionCount > 0 && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/12 px-1.5 py-0.2 font-sans text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
-                    <Minimize2 className="h-2.5 w-2.5" />
-                    <span>已压缩 {compactionCount} 次</span>
+                {isCompacting ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-1.5 py-0.2 font-sans text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+                    <span>正在压缩…</span>
                   </span>
+                ) : (
+                  compactionCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-indigo-500/12 px-1.5 py-0.2 font-sans text-[10.5px] font-medium text-indigo-600 dark:text-indigo-400">
+                      <Minimize2 className="h-2.5 w-2.5" />
+                      <span>已压缩 {compactionCount} 次</span>
+                    </span>
+                  )
                 )}
               </button>
 
@@ -1355,14 +1379,29 @@ export const Composer: React.FC = () => {
                     </span>
                     <button
                       type="button"
+                      disabled={isCompacting || isRunning}
                       onClick={() => {
+                        if (isCompacting || isRunning) return;
                         setContextPopoverOpen(false);
                         void compactSession(activeThread.id);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-color)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+                      title={
+                        isCompacting
+                          ? '正在压缩上下文，请稍等…'
+                          : isRunning
+                            ? '当前会话正在执行任务，请等待本轮完成后再压缩'
+                            : '立即压缩当前会话上下文'
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        isCompacting
+                          ? 'cursor-not-allowed border-indigo-500/35 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                          : isRunning
+                            ? 'cursor-not-allowed border-[var(--border-color)] bg-[var(--bg-subtle)]/50 text-[var(--text-muted)] opacity-55'
+                            : 'border-[var(--border-color)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                      }`}
                     >
-                      <Minimize2 className="h-3 w-3" />
-                      <span>立即压缩</span>
+                      {isCompacting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Minimize2 className="h-3 w-3" />}
+                      <span>{isCompacting ? '正在压缩中…' : '立即压缩'}</span>
                     </button>
                   </div>
                 </div>
@@ -1384,12 +1423,12 @@ export const Composer: React.FC = () => {
                 type="button"
                 disabled={!text.trim() && images.length === 0}
                 onClick={handleSubmit}
-                title={isRunning ? '加入发送队列' : '发送 (Enter)'}
+                title={isQueueMode ? '加入发送队列' : '发送 (Enter)'}
                 className={`apple-press flex h-7 items-center justify-center gap-1 rounded-full bg-[var(--accent-bg)] text-xs font-medium text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30 ${
-                  isRunning ? 'px-2.5' : 'w-7'
+                  isQueueMode ? 'px-2.5' : 'w-7'
                 }`}
               >
-                {isRunning ? (
+                {isQueueMode ? (
                   <>
                     <ListOrdered className="h-3.5 w-3.5" />
                     <span>排队</span>

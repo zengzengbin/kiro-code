@@ -46,6 +46,7 @@ interface AppStoreState {
   threadContextUsage: Record<string, ThreadContextUsage | null>;
   queues: Record<string, QueuedPrompt[]>;
   pendingPermissions: Record<string, PermissionRequest[]>;
+  compactingThreads: Record<string, boolean>;
 
   usageSummary: UsageSummary | null;
   storageSummary: StorageDiskSummary | null;
@@ -170,6 +171,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   threadContextUsage: {},
   queues: {},
   pendingPermissions: {},
+  compactingThreads: {},
 
   usageSummary: null,
   storageSummary: null,
@@ -375,20 +377,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       get().refreshResources(thread.cwd),
       get().refreshGitStatus(thread.cwd),
     ]);
-    set((s) => ({
-      queues: { ...s.queues, [thread.id]: rt.queue },
-      acpSlashCommands: { ...s.acpSlashCommands, [thread.id]: rt.acpCommands },
-      threadModels: { ...s.threadModels, [thread.id]: rt.models },
-      threadEfforts: {
-        ...s.threadEfforts,
-        [thread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
-      },
-      threadContextUsage: {
-        ...s.threadContextUsage,
-        [thread.id]: rt.contextUsage ?? thread.contextUsage ?? s.threadContextUsage[thread.id] ?? null,
-      },
-      pendingPermissions: { ...s.pendingPermissions, [thread.id]: rt.pendingPermissions },
-    }));
+    set((s) => {
+      const nextCompacting = { ...s.compactingThreads };
+      if (rt.isCompacting) nextCompacting[thread.id] = true;
+      else delete nextCompacting[thread.id];
+      return {
+        queues: { ...s.queues, [thread.id]: rt.queue },
+        acpSlashCommands: { ...s.acpSlashCommands, [thread.id]: rt.acpCommands },
+        threadModels: { ...s.threadModels, [thread.id]: rt.models },
+        threadEfforts: {
+          ...s.threadEfforts,
+          [thread.id]: { effortOptions: rt.effortOptions, currentEffort: rt.currentEffort },
+        },
+        threadContextUsage: {
+          ...s.threadContextUsage,
+          [thread.id]: rt.contextUsage ?? thread.contextUsage ?? s.threadContextUsage[thread.id] ?? null,
+        },
+        pendingPermissions: { ...s.pendingPermissions, [thread.id]: rt.pendingPermissions },
+        compactingThreads: nextCompacting,
+      };
+    });
   },
 
   createThread: async (projectId, mode = 'local', title) => {
@@ -457,9 +465,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((s) => {
       const nextTimelines = { ...s.timelines };
       delete nextTimelines[threadId];
+      const nextCompacting = { ...s.compactingThreads };
+      delete nextCompacting[threadId];
       return {
         threads: remaining,
         timelines: nextTimelines,
+        compactingThreads: nextCompacting,
         // Deleting the open thread returns to the project's home page instead of jumping into another thread
         activeThreadId: currentWasDeleted ? null : s.activeThreadId,
       };
@@ -539,11 +550,44 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   compactSession: async (threadId) => {
-    const ok = await window.kiroApi.compactSession(threadId);
-    if (ok) {
-      get().showToast('已触发 Kiro 上下文压缩');
-    } else {
-      get().showToast('当前会话尚未启动 ACP 或暂无需压缩', 'error');
+    const state = get();
+    const thread = state.threads.find((t) => t.id === threadId);
+    if (state.compactingThreads[threadId] || thread?.status === 'compacting') {
+      get().showToast('上下文正在压缩中，请稍候…');
+      return;
+    }
+    if (thread?.status === 'running' || thread?.status === 'waiting-approval') {
+      get().showToast('当前会话正在执行任务，请等待本轮完成后再压缩', 'error');
+      return;
+    }
+
+    set((s) => ({
+      compactingThreads: { ...s.compactingThreads, [threadId]: true },
+    }));
+    get().showToast('正在压缩上下文，请稍等…');
+
+    try {
+      const res = await window.kiroApi.compactSession(threadId);
+      if (res.ok) {
+        const countText = res.compactionCount ? `（累计第 ${res.compactionCount} 次）` : '';
+        get().showToast(`上下文压缩完成${countText}`);
+      } else if (res.reason === 'already_compacting') {
+        get().showToast('上下文正在压缩中，请稍候…');
+      } else if (res.reason === 'busy') {
+        get().showToast('当前会话正在执行任务，请等待本轮完成后再压缩', 'error');
+      } else if (res.reason === 'not_started') {
+        get().showToast('当前会话尚未启动 ACP，请先发送一条消息', 'error');
+      } else {
+        get().showToast('上下文压缩失败，请稍后重试', 'error');
+      }
+    } catch {
+      get().showToast('上下文压缩失败，请稍后重试', 'error');
+    } finally {
+      set((s) => {
+        const next = { ...s.compactingThreads };
+        delete next[threadId];
+        return { compactingThreads: next };
+      });
     }
   },
 
@@ -654,17 +698,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   resetSession: async (threadId) => {
     await window.kiroApi.resetSession(threadId);
-    set((s) => ({
-      threads: s.threads.map((t) =>
-        t.id === threadId
-          ? { ...t, compactionCount: 0, ...(!t.titleLocked ? { title: '新会话', autoTitled: false } : {}) }
-          : t
-      ),
-      threadContextUsage: { ...s.threadContextUsage, [threadId]: null },
-      timelines: { ...s.timelines, [threadId]: [] },
-      queues: { ...s.queues, [threadId]: [] },
-      pendingPermissions: { ...s.pendingPermissions, [threadId]: [] },
-    }));
+    set((s) => {
+      const nextCompacting = { ...s.compactingThreads };
+      delete nextCompacting[threadId];
+      return {
+        threads: s.threads.map((t) =>
+          t.id === threadId
+            ? { ...t, compactionCount: 0, ...(!t.titleLocked ? { title: '新会话', autoTitled: false } : {}) }
+            : t
+        ),
+        threadContextUsage: { ...s.threadContextUsage, [threadId]: null },
+        timelines: { ...s.timelines, [threadId]: [] },
+        queues: { ...s.queues, [threadId]: [] },
+        pendingPermissions: { ...s.pendingPermissions, [threadId]: [] },
+        compactingThreads: nextCompacting,
+      };
+    });
   },
 
   removeQueuedPrompt: async (threadId, promptId) => {

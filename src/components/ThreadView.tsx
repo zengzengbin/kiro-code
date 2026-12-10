@@ -595,6 +595,7 @@ export const ThreadView: React.FC = () => {
     activeProjectId,
     activeThreadId,
     pendingPermissions,
+    compactingThreads,
     skills,
     kiroEnv,
     rightPanelOpen,
@@ -616,6 +617,9 @@ export const ThreadView: React.FC = () => {
   const activeProject = projects.find((p) => p.id === (activeThread?.projectId || activeProjectId)) || null;
   const items = activeThread ? timelines[activeThread.id] || [] : [];
   const permissions = activeThread ? pendingPermissions[activeThread.id] || [] : [];
+  const isCompacting = Boolean(
+    activeThread && (compactingThreads?.[activeThread.id] || activeThread.status === 'compacting')
+  );
   const subAgentMap = useMemo(() => {
     const map = new Map<string, SubAgentViewData>();
     for (const sa of deriveSubAgents(items)) {
@@ -636,7 +640,7 @@ export const ThreadView: React.FC = () => {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [activeThreadId, items.length, items[items.length - 1], permissions.length]);
+  }, [activeThreadId, items.length, items[items.length - 1], permissions.length, isCompacting]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -861,6 +865,18 @@ export const ThreadView: React.FC = () => {
                 <span>Kiro CLI 执行中...</span>
               </div>
             )}
+
+          {isCompacting && (
+            <div className="my-3 flex items-center gap-2.5 rounded-xl border border-indigo-500/25 bg-indigo-500/8 px-3.5 py-2.5 text-xs text-indigo-700 dark:text-indigo-300">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-500" />
+              <div className="min-w-0">
+                <div className="font-medium">正在压缩上下文，请稍等…</div>
+                <div className="mt-0.5 text-[11px] opacity-80">
+                  正在精简并摘要历史对话以释放上下文窗口，完成后将自动刷新占用统计
+                </div>
+              </div>
+            </div>
+          )}
 
         </div>
       )}
