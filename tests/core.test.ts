@@ -188,6 +188,9 @@ describe('agy-title style session auto-naming helpers', () => {
     expect(sanitizeGeneratedTitle('「🐛 Electron托盘 | 修复最小化」')).toBe('🐛 Electron托盘｜修复最小化');
     expect(sanitizeGeneratedTitle('标题：🛠️Kiro CLI | 适配自动命名')).toBe('🛠️ Kiro CLI｜适配自动命名');
     expect(isCompliantTitle('🐛 Electron托盘｜修复最小化')).toBe(true);
+    expect(isCompliantTitle('🛠️ Kiro CLI｜适配自动命名')).toBe(true);
+    expect(isCompliantTitle('💬 Auth Service｜Fix Login Bug')).toBe(true);
+    expect(isCompliantTitle('🐛 Electron托盘 ｜ 修复最小化')).toBe(false);
     expect(isCompliantTitle('普通无分隔符标题')).toBe(false);
   });
 });

@@ -29,13 +29,15 @@ export function isMeaningfulForTitle(text: string): boolean {
 
 export function isCompliantTitle(title: string): boolean {
   const t = title.trim();
-  if (!t || t.length > 36) return false;
-  // Must have one fullwidth ｜ with non-empty left and right parts
+  if (!t || t.length > 36 || /[\r\n]/.test(t)) return false;
+  // Must have one fullwidth ｜ with non-empty left and right parts, and no spaces adjacent to ｜
   const parts = t.split('｜');
   if (parts.length !== 2) return false;
-  if (!parts[0].trim() || !parts[1].trim()) return false;
-  // Expect leading emoji + space
-  return /^[^\s\w\u4e00-\u9fa5]+\s+\S+｜\S+$/.test(t);
+  const [left, right] = parts;
+  if (!left || !right) return false;
+  if (left !== left.trimEnd() || right !== right.trim()) return false;
+  // Expect leading emoji + space + subject (internal spaces allowed in subject/target)
+  return /^[^\s\w\u4e00-\u9fa5]+\s+\S(?:.*\S)?$/.test(left);
 }
 
 export function sanitizeGeneratedTitle(raw: string): string | null {
@@ -82,9 +84,10 @@ export function sanitizeGeneratedTitle(raw: string): string | null {
   const maxLen = hasCjk ? 22 : 36;
   if (t.length > maxLen) {
     const [left, right] = t.split('｜');
-    const keepLeft = left.slice(0, Math.min(left.length, 13));
+    const keepLeft = left.slice(0, Math.min(left.length, 13)).trimEnd();
     const budgetRight = Math.max(3, maxLen - keepLeft.length - 1);
-    t = `${keepLeft}｜${right.slice(0, budgetRight)}`;
+    const keepRight = right.slice(0, budgetRight).trim();
+    t = `${keepLeft}｜${keepRight}`;
   }
 
   return t.includes('｜') ? t : null;
@@ -130,15 +133,24 @@ export class SessionTitleGenerator {
     return new Promise((resolve) => {
       let settled = false;
       let proc: ChildProcessWithoutNullStreams | null = null;
+      let rl: readline.Interface | null = null;
       const done = (val: { title: string | null; credits: number } | null) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (proc && !proc.killed) {
+        rl?.close();
+        if (proc) {
           try {
-            proc.kill();
+            proc.stdin.end();
           } catch {
             // ignore
+          }
+          if (!proc.killed) {
+            try {
+              proc.kill();
+            } catch {
+              // ignore
+            }
           }
         }
         resolve(val);
@@ -171,7 +183,7 @@ export class SessionTitleGenerator {
       let outputText = '';
       let credits = 0;
 
-      const rl = readline.createInterface({ input: child.stdout });
+      rl = readline.createInterface({ input: child.stdout });
       rl.on('line', (line) => {
         const trimmed = line.trim();
         if (!trimmed) return;
