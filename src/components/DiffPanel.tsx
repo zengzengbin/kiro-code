@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   FileDiff,
@@ -12,7 +12,7 @@ import {
 import type { GitFileChange } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { parseUnifiedDiff } from '@/utils/diffParser';
-import { DiffViewer, type DiffViewMode } from './DiffViewer';
+import { DiffViewer, type DiffViewMode, type HunkOp } from './DiffViewer';
 
 const STATUS_STYLE: Record<GitFileChange['status'], { label: string; cls: string }> = {
   M: { label: 'M', cls: 'text-amber-600 dark:text-amber-400' },
@@ -41,8 +41,10 @@ export const DiffPanel: React.FC = () => {
   const cwd = activeThread?.cwd || activeProject?.path || '';
 
   const [selectedFile, setSelectedFile] = useState<GitFileChange | null>(null);
-  const [diffText, setDiffText] = useState('');
+  const [sections, setSections] = useState<{ staged: string; unstaged: string }>({ staged: '', unstaged: '' });
   const [loadingDiff, setLoadingDiff] = useState(false);
+  const [undo, setUndo] = useState<{ id: string; label: string } | null>(null);
+  const undoTimer = useRef<number | null>(null);
   const [reviewComment, setReviewComment] = useState('');
   const [viewMode, setViewMode] = useState<DiffViewMode>(() =>
     window.localStorage.getItem('kiro.diffViewMode') === 'split' ? 'split' : 'unified'
@@ -55,7 +57,7 @@ export const DiffPanel: React.FC = () => {
   useEffect(() => {
     if (!gitStatus || gitStatus.files.length === 0) {
       setSelectedFile(null);
-      setDiffText('');
+      setSections({ staged: '', unstaged: '' });
       return;
     }
     const stillExists = selectedFile
@@ -67,18 +69,18 @@ export const DiffPanel: React.FC = () => {
   // Load diff for selected file
   useEffect(() => {
     if (!cwd || !selectedFile) {
-      setDiffText('');
+      setSections({ staged: '', unstaged: '' });
       return;
     }
     let cancelled = false;
     setLoadingDiff(true);
     void window.kiroApi
-      .getFileDiff(cwd, selectedFile.path, selectedFile.status)
-      .then((text) => {
-        if (!cancelled) setDiffText(text);
+      .getFileDiffSections(cwd, selectedFile.path, selectedFile.status)
+      .then((res) => {
+        if (!cancelled) setSections(res);
       })
       .catch(() => {
-        if (!cancelled) setDiffText('');
+        if (!cancelled) setSections({ staged: '', unstaged: '' });
       })
       .finally(() => {
         if (!cancelled) setLoadingDiff(false);
@@ -88,7 +90,36 @@ export const DiffPanel: React.FC = () => {
     };
   }, [cwd, selectedFile, diffRefreshTick]);
 
-  const parsedLines = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
+  const stagedLines = useMemo(() => parseUnifiedDiff(sections.staged), [sections.staged]);
+  const unstagedLines = useMemo(() => parseUnifiedDiff(sections.unstaged), [sections.unstaged]);
+  const hasDiff = stagedLines.length > 0 || unstagedLines.length > 0;
+
+  useEffect(() => () => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+  }, []);
+
+  const offerUndo = (id: string | null, label: string) => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    if (!id) {
+      setUndo(null);
+      return;
+    }
+    setUndo({ id, label });
+    undoTimer.current = window.setTimeout(() => setUndo(null), 8000);
+  };
+
+  const handleUndo = async () => {
+    if (!undo || !cwd) return;
+    const { id } = undo;
+    setUndo(null);
+    try {
+      await window.kiroApi.undoRevert(id);
+      showToast('已撤回。若文件原先已暂存，暂存状态需重新暂存');
+      await refreshGitStatus(cwd);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const handleStageToggle = async (file: GitFileChange) => {
     if (!cwd) return;
@@ -104,19 +135,29 @@ export const DiffPanel: React.FC = () => {
   const handleRevert = async (file: GitFileChange) => {
     if (!cwd) return;
     try {
-      await window.kiroApi.revertFile(cwd, file.path, file.status);
+      let id: string | null;
+      try {
+        id = await window.kiroApi.revertFile(cwd, file.path, file.status);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes('NO_UNDO')) throw err;
+        if (!window.confirm(`「${file.path}」过大，撤销后无法找回。确定继续吗？`)) return;
+        id = await window.kiroApi.revertFile(cwd, file.path, file.status, true);
+      }
       showToast(`已撤销改动：${file.path}`);
+      offerUndo(id, `已撤销 ${file.path.split('/').pop()}`);
       await refreshGitStatus(cwd);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
-  const handleHunkAction = async (hunkIndex: number, header: string, action: 'stage' | 'revert') => {
+  const handleHunkAction = async (hunkIndex: number, header: string, action: HunkOp) => {
     if (!cwd || !selectedFile) return;
     try {
-      await window.kiroApi.applyHunk(cwd, selectedFile.path, hunkIndex, header, action);
-      showToast(action === 'stage' ? '已暂存该代码块' : '已撤销该代码块');
+      const id = await window.kiroApi.applyHunk(cwd, selectedFile.path, hunkIndex, header, action);
+      if (action === 'revert') offerUndo(id, '已撤销代码块');
+      else showToast(action === 'stage' ? '已暂存该代码块' : '已取消暂存该代码块');
       await refreshGitStatus(cwd);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
@@ -263,17 +304,52 @@ export const DiffPanel: React.FC = () => {
           <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] font-mono text-[11.5px] leading-5">
             {loadingDiff ? (
               <div className="p-4 text-xs text-[var(--text-muted)]">加载 Diff 中...</div>
-            ) : parsedLines.length === 0 ? (
+            ) : !hasDiff ? (
               <div className="p-4 text-xs text-[var(--text-muted)]">无文本差异可显示</div>
             ) : (
-              <DiffViewer
-                lines={parsedLines}
-                mode={viewMode}
-                canHunkOps={!!selectedFile && selectedFile.status !== '?'}
-                onHunkAction={(i, h, a) => void handleHunkAction(i, h, a)}
-              />
+              <>
+                {stagedLines.length > 0 && (
+                  <section>
+                    <div className="sticky left-0 top-0 z-10 border-b border-[var(--border-color)] bg-[var(--bg-sidebar)] px-3 py-1 font-sans text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      已暂存
+                    </div>
+                    <DiffViewer
+                      lines={stagedLines}
+                      mode={viewMode}
+                      ops={['unstage']}
+                      onHunkAction={(i, h, a) => void handleHunkAction(i, h, a)}
+                    />
+                  </section>
+                )}
+                {unstagedLines.length > 0 && (
+                  <section>
+                    <div className="sticky left-0 top-0 z-10 border-b border-[var(--border-color)] bg-[var(--bg-sidebar)] px-3 py-1 font-sans text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      {selectedFile?.status === '?' ? '未跟踪新文件' : '未暂存'}
+                    </div>
+                    <DiffViewer
+                      lines={unstagedLines}
+                      mode={viewMode}
+                      ops={selectedFile?.status === '?' ? [] : ['stage', 'revert']}
+                      onHunkAction={(i, h, a) => void handleHunkAction(i, h, a)}
+                    />
+                  </section>
+                )}
+              </>
             )}
           </div>
+
+          {undo && (
+            <div className="flex shrink-0 items-center justify-between border-t border-[var(--border-color)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+              <span>{undo.label}</span>
+              <button
+                type="button"
+                onClick={() => void handleUndo()}
+                className="rounded px-2 py-0.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                撤回
+              </button>
+            </div>
+          )}
 
           {/* Codex-style Inline Review Comment Box */}
           {selectedFile && activeThread && (

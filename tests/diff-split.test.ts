@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { extractHunkPatch } from '../shared/diffPatch';
 import { buildSplitRows, parseUnifiedDiff } from '../src/utils/diffParser';
 
@@ -45,14 +45,16 @@ describe('diff 分栏与代码块', () => {
 });
 
 describe('applyHunk 真实 git 仓库', () => {
-  it('按代码块暂存与撤销', async () => {
-    const { applyHunk } = await import('../electron/git/gitService');
+  it('按代码块暂存、取消暂存、撤销与撤回', async () => {
+    const { applyHunk, undoRevert, getFileDiffSections, revertFile } = await import('../electron/git/gitService');
     const { execFileSync } = await import('node:child_process');
     const fs = await import('node:fs');
     const os = await import('node:os');
     const path = await import('node:path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-hunk-'));
     const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+    const read = () => fs.readFileSync(path.join(dir, 'f.txt'), 'utf8').replace(/\r\n/g, '\n');
+    const hunkHeaders = (d: string) => d.split('\n').filter((l) => l.startsWith('@@'));
     try {
       g('init', '-q');
       g('config', 'user.email', 't@t');
@@ -65,18 +67,38 @@ describe('applyHunk 真实 git 仓库', () => {
       mod[1] = 'CHANGED2';
       mod[27] = 'CHANGED28';
       fs.writeFileSync(path.join(dir, 'f.txt'), mod.join('\n') + '\n');
-      const diff = g('diff', 'HEAD', '--', 'f.txt');
-      const headers = diff.split('\n').filter((l) => l.startsWith('@@'));
-      expect(headers).toHaveLength(2);
-      await applyHunk(dir, 'f.txt', 1, headers[1], 'stage');
-      expect(g('diff', '--cached')).toContain('CHANGED28');
-      expect(g('diff', '--cached')).not.toContain('CHANGED2\n');
-      await applyHunk(dir, 'f.txt', 0, headers[0], 'revert');
-      expect(fs.readFileSync(path.join(dir, 'f.txt'), 'utf8').replace(/\r\n/g, '\n')).toContain('line2\n');
-      expect(fs.readFileSync(path.join(dir, 'f.txt'), 'utf8').replace(/\r\n/g, '\n')).toContain('CHANGED28');
+
+      // 暂存第 2 块 → 分区：已暂存 1 块，未暂存剩 1 块
+      let sec = await getFileDiffSections(dir, 'f.txt', 'M');
+      const unstagedHeaders = hunkHeaders(sec.unstaged);
+      expect(unstagedHeaders).toHaveLength(2);
+      await applyHunk(dir, 'f.txt', 1, unstagedHeaders[1], 'stage');
+      sec = await getFileDiffSections(dir, 'f.txt', 'M');
+      expect(sec.staged).toContain('CHANGED28');
+      expect(sec.unstaged).toContain('CHANGED2\n');
+      expect(sec.unstaged).not.toContain('CHANGED28');
+
+      // 取消暂存 → 回到两块都未暂存
+      await applyHunk(dir, 'f.txt', 0, hunkHeaders(sec.staged)[0], 'unstage');
+      sec = await getFileDiffSections(dir, 'f.txt', 'M');
+      expect(sec.staged.trim()).toBe('');
+      expect(hunkHeaders(sec.unstaged)).toHaveLength(2);
+
+      // 撤销第 1 块并撤回
+      const id = await applyHunk(dir, 'f.txt', 0, hunkHeaders(sec.unstaged)[0], 'revert');
+      expect(id).toBeTruthy();
+      expect(read()).toContain('line2\n');
+      expect(read()).toContain('CHANGED28');
+      await undoRevert(id as string);
+      expect(read()).toContain('CHANGED2\n');
+
+      // 整文件撤销并撤回
+      const fid = await revertFile(dir, 'f.txt', 'M');
+      expect(read()).toBe(base.join('\n') + '\n');
+      await undoRevert(fid as string);
+      expect(read()).toContain('CHANGED28');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
-

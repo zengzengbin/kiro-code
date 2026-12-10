@@ -150,6 +150,17 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
+let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 自动刷新 Git 变更的防抖：Kiro 连续改文件时合并为一次（尾沿 300ms）。手动操作仍立即刷新。 */
+function scheduleGitRefresh(run: () => void, delayMs = 300): void {
+  if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
+  gitRefreshTimer = setTimeout(() => {
+    gitRefreshTimer = null;
+    run();
+  }, delayMs);
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
   projects: [],
@@ -807,7 +818,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return { timelines: { ...s.timelines, [threadId]: list } };
       });
       if (item.kind === 'tool_call' && item.status === 'completed' && threadId === get().activeThreadId && get().settings.autoRefreshDiff) {
-        void get().refreshGitStatus();
+        scheduleGitRefresh(() => void get().refreshGitStatus());
       }
       return;
     }
@@ -976,7 +987,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     if (type === 'turn_complete') {
       if (threadId === get().activeThreadId && get().settings.autoRefreshDiff) {
-        void get().refreshGitStatus();
+        scheduleGitRefresh(() => void get().refreshGitStatus());
       }
     }
   },

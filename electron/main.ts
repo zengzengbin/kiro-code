@@ -16,7 +16,10 @@ import {
   readWorkspaceFilePreview,
   removeWorktree,
   applyHunk,
+  getFileDiffSections,
   revertFile,
+  undoRevert,
+  type HunkAction,
   searchWorkspaceFiles,
   stageFile,
   unstageFile,
@@ -931,12 +934,16 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('git:stage', (_e, cwd: string, filePath: string) => stageFile(cwd, filePath));
   ipcMain.handle('git:unstage', (_e, cwd: string, filePath: string) => unstageFile(cwd, filePath));
-  ipcMain.handle('git:revert', (_e, cwd: string, filePath: string, status?: string) =>
-    revertFile(cwd, filePath, status)
+  ipcMain.handle('git:diffSections', (_e, cwd: string, filePath: string, status?: string) =>
+    getFileDiffSections(cwd, filePath, status)
   );
+  ipcMain.handle('git:revert', (_e, cwd: string, filePath: string, status?: string, allowNoUndo?: boolean) =>
+    revertFile(cwd, filePath, status, !!allowNoUndo)
+  );
+  ipcMain.handle('git:undoRevert', (_e, id: string) => undoRevert(id));
   ipcMain.handle(
     'git:applyHunk',
-    (_e, cwd: string, filePath: string, hunkIndex: number, hunkHeader: string, action: 'stage' | 'revert') =>
+    (_e, cwd: string, filePath: string, hunkIndex: number, hunkHeader: string, action: HunkAction) =>
       applyHunk(cwd, filePath, hunkIndex, hunkHeader, action)
   );
   ipcMain.handle('git:worktrees', (_e, cwd: string) => listWorktrees(cwd));

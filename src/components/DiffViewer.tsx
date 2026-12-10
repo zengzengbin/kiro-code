@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Plus, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-react';
 import { buildSplitRows, type ParsedDiffLine } from '@/utils/diffParser';
 
 export type DiffViewMode = 'unified' | 'split';
+export type HunkOp = 'stage' | 'unstage' | 'revert';
 
 /** 变更行总数超过该值时，默认折叠除第一个以外的所有代码块 */
 export const LARGE_DIFF_THRESHOLD = 400;
@@ -10,8 +11,9 @@ export const LARGE_DIFF_THRESHOLD = 400;
 interface Props {
   lines: ParsedDiffLine[];
   mode: DiffViewMode;
-  canHunkOps: boolean;
-  onHunkAction: (hunkIndex: number, header: string, action: 'stage' | 'revert') => void;
+  /** 该分区允许的代码块操作（空数组则不显示按钮） */
+  ops: HunkOp[];
+  onHunkAction: (hunkIndex: number, header: string, action: HunkOp) => void;
 }
 
 const numCls = 'w-9 shrink-0 select-none pr-2 text-right text-[10.5px] text-[var(--text-muted)] opacity-60';
@@ -23,7 +25,7 @@ function rowTone(type?: ParsedDiffLine['type']): string {
   return 'bg-[var(--bg-subtle)] opacity-40';
 }
 
-export const DiffViewer: React.FC<Props> = ({ lines, mode, canHunkOps, onHunkAction }) => {
+export const DiffViewer: React.FC<Props> = ({ lines, mode, ops, onHunkAction }) => {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
 
   const hunkCount = useMemo(() => lines.filter((l) => l.type === 'hunk').length, [lines]);
@@ -67,26 +69,41 @@ export const DiffViewer: React.FC<Props> = ({ lines, mode, canHunkOps, onHunkAct
         </button>
         <span className="min-w-0 flex-1 truncate">{line.content}</span>
         {isCollapsed && <span className="shrink-0 text-[10.5px] opacity-70">{hunkSizes.get(idx) || 0} 行改动</span>}
-        {canHunkOps && (
+        {ops.length > 0 && (
           <span className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => onHunkAction(idx, line.content, 'stage')}
-              title="暂存此代码块"
-              className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
-            >
-              <Plus className="h-3 w-3" />
-              暂存
-            </button>
-            <button
-              type="button"
-              onClick={() => onHunkAction(idx, line.content, 'revert')}
-              title="撤销此代码块"
-              className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-rose-500/10 hover:text-rose-500"
-            >
-              <RotateCcw className="h-3 w-3" />
-              撤销
-            </button>
+            {ops.includes('stage') && (
+              <button
+                type="button"
+                onClick={() => onHunkAction(idx, line.content, 'stage')}
+                title="暂存此代码块"
+                className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3 w-3" />
+                暂存
+              </button>
+            )}
+            {ops.includes('unstage') && (
+              <button
+                type="button"
+                onClick={() => onHunkAction(idx, line.content, 'unstage')}
+                title="取消暂存此代码块"
+                className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-[var(--bg-hover)]"
+              >
+                <Minus className="h-3 w-3" />
+                取消暂存
+              </button>
+            )}
+            {ops.includes('revert') && (
+              <button
+                type="button"
+                onClick={() => onHunkAction(idx, line.content, 'revert')}
+                title="撤销此代码块（可撤回）"
+                className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-rose-500/10 hover:text-rose-500"
+              >
+                <RotateCcw className="h-3 w-3" />
+                撤销
+              </button>
+            )}
           </span>
         )}
       </div>

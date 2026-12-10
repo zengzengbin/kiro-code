@@ -103,14 +103,17 @@ export interface KiroDesktopApi {
   getFileDiff: (cwd: string, filePath: string, status?: string) => Promise<string>;
   stageFile: (cwd: string, filePath: string) => Promise<void>;
   unstageFile: (cwd: string, filePath: string) => Promise<void>;
-  revertFile: (cwd: string, filePath: string, status?: string) => Promise<void>;
+  getFileDiffSections: (cwd: string, filePath: string, status?: string) => Promise<{ staged: string; unstaged: string }>;
+  /** 返回撤回 ID；文件过大无法快照时抛出含 NO_UNDO 的错误，需传 allowNoUndo=true 确认后重试 */
+  revertFile: (cwd: string, filePath: string, status?: string, allowNoUndo?: boolean) => Promise<string | null>;
+  undoRevert: (id: string) => Promise<void>;
   applyHunk: (
     cwd: string,
     filePath: string,
     hunkIndex: number,
     hunkHeader: string,
-    action: 'stage' | 'revert'
-  ) => Promise<void>;
+    action: 'stage' | 'unstage' | 'revert'
+  ) => Promise<string | null>;
   listWorktrees: (cwd: string) => Promise<GitWorktreeInfo[]>;
   listDirectory: (rootDir: string, relDir?: string) => Promise<WorkspaceFileEntry[]>;
   searchFiles: (rootDir: string, query: string) => Promise<string[]>;
@@ -186,7 +189,10 @@ const api: KiroDesktopApi = {
   getFileDiff: (cwd, filePath, status) => ipcRenderer.invoke('git:diff', cwd, filePath, status),
   stageFile: (cwd, filePath) => ipcRenderer.invoke('git:stage', cwd, filePath),
   unstageFile: (cwd, filePath) => ipcRenderer.invoke('git:unstage', cwd, filePath),
-  revertFile: (cwd, filePath, status) => ipcRenderer.invoke('git:revert', cwd, filePath, status),
+  getFileDiffSections: (cwd, filePath, status) => ipcRenderer.invoke('git:diffSections', cwd, filePath, status),
+  revertFile: (cwd, filePath, status, allowNoUndo) =>
+    ipcRenderer.invoke('git:revert', cwd, filePath, status, allowNoUndo),
+  undoRevert: (id) => ipcRenderer.invoke('git:undoRevert', id),
   applyHunk: (cwd, filePath, hunkIndex, hunkHeader, action) =>
     ipcRenderer.invoke('git:applyHunk', cwd, filePath, hunkIndex, hunkHeader, action),
   listWorktrees: (cwd) => ipcRenderer.invoke('git:worktrees', cwd),
