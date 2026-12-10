@@ -655,7 +655,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resetSession: async (threadId) => {
     await window.kiroApi.resetSession(threadId);
     set((s) => ({
-      threads: s.threads.map((t) => (t.id === threadId ? { ...t, compactionCount: 0 } : t)),
+      threads: s.threads.map((t) =>
+        t.id === threadId
+          ? { ...t, compactionCount: 0, ...(!t.titleLocked ? { title: '新会话', autoTitled: false } : {}) }
+          : t
+      ),
       threadContextUsage: { ...s.threadContextUsage, [threadId]: null },
       timelines: { ...s.timelines, [threadId]: [] },
       queues: { ...s.queues, [threadId]: [] },

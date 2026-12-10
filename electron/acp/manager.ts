@@ -453,10 +453,20 @@ export class AcpSessionManager {
       this.runtimes.delete(threadId);
     }
     // /clear must start a brand-new ACP session, not resume the old one
-    this.store.updateThread(threadId, { acpSessionId: undefined, compactionCount: 0, contextUsage: undefined });
+    const current = this.store.getThread(threadId);
+    const shouldResetTitle = Boolean(current && !current.titleLocked);
+    this.store.updateThread(threadId, {
+      acpSessionId: undefined,
+      compactionCount: 0,
+      contextUsage: undefined,
+      ...(shouldResetTitle ? { title: '新会话', autoTitled: false } : {}),
+    });
     this.store.clearTimeline(threadId);
     this.setThreadStatus(threadId, 'idle');
     this.emit({ threadId, type: 'compaction_updated', payload: { compactionCount: 0 } });
+    if (shouldResetTitle) {
+      this.emit({ threadId, type: 'title_updated', payload: { title: '新会话', autoTitled: false } });
+    }
   }
 
   async switchAgent(threadId: string, agentName: string): Promise<void> {
@@ -583,9 +593,10 @@ export class AcpSessionManager {
       const generated = await this.titleGenerator.generate(contextSource);
       if (!generated?.title) return {};
 
-      // Re-check lock in case user manually renamed while generator was running
+      // Re-check lock (and ensure session wasn't cleared) while generator was running
       const latest = this.store.getThread(threadId);
       if (!latest || (!force && latest.titleLocked)) return {};
+      if (!force && this.store.getTimeline(threadId).filter((i) => i.kind === 'user').length === 0) return {};
 
       this.store.updateThread(threadId, {
         title: generated.title,
