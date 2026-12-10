@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { extractHunkPatch } from '@shared/diffPatch';
 import type { GitFileChange, GitStatusSummary, GitWorktreeInfo, WorkspaceFileEntry } from '@shared/types';
 
 const execFileAsync = promisify(execFile);
@@ -204,6 +205,47 @@ export async function revertFile(cwd: string, filePath: string, status?: string)
   }
   const res = await git(cwd, ['checkout', 'HEAD', '--', filePath]);
   if (!res.ok) throw new Error(res.stderr || '撤销更改失败');
+}
+
+async function gitApply(cwd: string, args: string[], patch: string): Promise<{ ok: boolean; stderr: string }> {
+  try {
+    const p = execFileAsync('git', ['apply', '--recount', ...args], {
+      cwd,
+      timeout: 12000,
+      windowsHide: true,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    p.child.stdin?.end(patch);
+    await p;
+    return { ok: true, stderr: '' };
+  } catch (err: unknown) {
+    const e = err as { stderr?: string; message?: string };
+    return { ok: false, stderr: e.stderr || e.message || '' };
+  }
+}
+
+/** 按 hunk 暂存或撤销。基于与界面一致的 `git diff HEAD` 截取补丁。 */
+export async function applyHunk(
+  cwd: string,
+  filePath: string,
+  hunkIndex: number,
+  hunkHeader: string,
+  action: 'stage' | 'revert'
+): Promise<void> {
+  const diff = await git(cwd, ['diff', 'HEAD', '--', filePath]);
+  if (!diff.ok || !diff.stdout.trim()) throw new Error('该文件没有可操作的差异（未跟踪文件请按整文件操作）');
+  const patch = extractHunkPatch(diff.stdout, hunkIndex, hunkHeader);
+  const res =
+    action === 'stage'
+      ? await gitApply(cwd, ['--cached'], patch)
+      : await gitApply(cwd, ['-R'], patch);
+  if (!res.ok) {
+    throw new Error(
+      action === 'stage'
+        ? `暂存代码块失败（可能已暂存或与索引冲突）：${res.stderr.trim()}`
+        : `撤销代码块失败：${res.stderr.trim()}`
+    );
+  }
 }
 
 export async function listWorktrees(cwd: string): Promise<GitWorktreeInfo[]> {

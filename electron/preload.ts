@@ -104,6 +104,13 @@ export interface KiroDesktopApi {
   stageFile: (cwd: string, filePath: string) => Promise<void>;
   unstageFile: (cwd: string, filePath: string) => Promise<void>;
   revertFile: (cwd: string, filePath: string, status?: string) => Promise<void>;
+  applyHunk: (
+    cwd: string,
+    filePath: string,
+    hunkIndex: number,
+    hunkHeader: string,
+    action: 'stage' | 'revert'
+  ) => Promise<void>;
   listWorktrees: (cwd: string) => Promise<GitWorktreeInfo[]>;
   listDirectory: (rootDir: string, relDir?: string) => Promise<WorkspaceFileEntry[]>;
   searchFiles: (rootDir: string, query: string) => Promise<string[]>;
@@ -180,6 +187,8 @@ const api: KiroDesktopApi = {
   stageFile: (cwd, filePath) => ipcRenderer.invoke('git:stage', cwd, filePath),
   unstageFile: (cwd, filePath) => ipcRenderer.invoke('git:unstage', cwd, filePath),
   revertFile: (cwd, filePath, status) => ipcRenderer.invoke('git:revert', cwd, filePath, status),
+  applyHunk: (cwd, filePath, hunkIndex, hunkHeader, action) =>
+    ipcRenderer.invoke('git:applyHunk', cwd, filePath, hunkIndex, hunkHeader, action),
   listWorktrees: (cwd) => ipcRenderer.invoke('git:worktrees', cwd),
   listDirectory: (rootDir, relDir) => ipcRenderer.invoke('fs:listDirectory', rootDir, relDir),
   searchFiles: (rootDir, query) => ipcRenderer.invoke('fs:searchFiles', rootDir, query),

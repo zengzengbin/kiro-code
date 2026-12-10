@@ -12,6 +12,7 @@ import {
 import type { GitFileChange } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
 import { parseUnifiedDiff } from '@/utils/diffParser';
+import { DiffViewer, type DiffViewMode } from './DiffViewer';
 
 const STATUS_STYLE: Record<GitFileChange['status'], { label: string; cls: string }> = {
   M: { label: 'M', cls: 'text-amber-600 dark:text-amber-400' },
@@ -43,7 +44,13 @@ export const DiffPanel: React.FC = () => {
   const [diffText, setDiffText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [reviewComment, setReviewComment] = useState('');
-
+  const [viewMode, setViewMode] = useState<DiffViewMode>(() =>
+    window.localStorage.getItem('kiro.diffViewMode') === 'split' ? 'split' : 'unified'
+  );
+  const changeViewMode = (m: DiffViewMode) => {
+    setViewMode(m);
+    window.localStorage.setItem('kiro.diffViewMode', m);
+  };
   // Auto-select first changed file when file list updates
   useEffect(() => {
     if (!gitStatus || gitStatus.files.length === 0) {
@@ -105,6 +112,17 @@ export const DiffPanel: React.FC = () => {
     }
   };
 
+  const handleHunkAction = async (hunkIndex: number, header: string, action: 'stage' | 'revert') => {
+    if (!cwd || !selectedFile) return;
+    try {
+      await window.kiroApi.applyHunk(cwd, selectedFile.path, hunkIndex, header, action);
+      showToast(action === 'stage' ? '已暂存该代码块' : '已撤销该代码块');
+      await refreshGitStatus(cwd);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
   const handleSendReviewNote = () => {
     if (!activeThread || !selectedFile || !reviewComment.trim()) return;
     const msg = `请审查并修改 @${selectedFile.path} 的当前改动：\n${reviewComment.trim()}`;
@@ -148,6 +166,20 @@ export const DiffPanel: React.FC = () => {
             <span className="text-emerald-600 dark:text-emerald-400">+{gitStatus.totalAdditions}</span>{' '}
             <span className="text-rose-600 dark:text-rose-400">-{gitStatus.totalDeletions}</span>
           </span>
+          <div className="flex rounded bg-[var(--bg-subtle)] p-0.5 text-[10.5px]">
+            {(['unified', 'split'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => changeViewMode(m)}
+                className={`rounded px-1.5 py-0.5 ${
+                  viewMode === m ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {m === 'unified' ? '统一' : '分栏'}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={() => void refreshGitStatus(cwd)}
@@ -227,54 +259,19 @@ export const DiffPanel: React.FC = () => {
             })}
           </div>
 
-          {/* Unified Diff Viewer */}
+          {/* Diff Viewer */}
           <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] font-mono text-[11.5px] leading-5">
             {loadingDiff ? (
               <div className="p-4 text-xs text-[var(--text-muted)]">加载 Diff 中...</div>
             ) : parsedLines.length === 0 ? (
               <div className="p-4 text-xs text-[var(--text-muted)]">无文本差异可显示</div>
             ) : (
-              <div className="min-w-max py-1">
-                {parsedLines.map((line, idx) => {
-                  if (line.type === 'meta') {
-                    return (
-                      <div key={idx} className="px-3 py-0.5 text-[10.5px] text-[var(--text-muted)]">
-                        {line.content}
-                      </div>
-                    );
-                  }
-                  if (line.type === 'hunk') {
-                    return (
-                      <div
-                        key={idx}
-                        className="my-1 bg-[var(--diff-hunk-bg)] px-3 py-0.5 text-[11px] text-[var(--diff-hunk-text)]"
-                      >
-                        {line.content}
-                      </div>
-                    );
-                  }
-                  const rowCls =
-                    line.type === 'add'
-                      ? 'bg-[var(--diff-add-bg)] text-[var(--diff-add-text)]'
-                      : line.type === 'del'
-                      ? 'bg-[var(--diff-del-bg)] text-[var(--diff-del-text)]'
-                      : 'text-[var(--text-primary)]';
-                  const sign = line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
-
-                  return (
-                    <div key={idx} className={`flex whitespace-pre ${rowCls}`}>
-                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[10.5px] text-[var(--text-muted)] opacity-60">
-                        {line.oldLine ?? ''}
-                      </span>
-                      <span className="w-9 shrink-0 select-none pr-2 text-right text-[10.5px] text-[var(--text-muted)] opacity-60">
-                        {line.newLine ?? ''}
-                      </span>
-                      <span className="w-4 shrink-0 select-none text-center opacity-80">{sign}</span>
-                      <span className="pr-4">{line.content}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <DiffViewer
+                lines={parsedLines}
+                mode={viewMode}
+                canHunkOps={!!selectedFile && selectedFile.status !== '?'}
+                onHunkAction={(i, h, a) => void handleHunkAction(i, h, a)}
+              />
             )}
           </div>
 

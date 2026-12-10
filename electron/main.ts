@@ -15,6 +15,7 @@ import {
   listWorktrees,
   readWorkspaceFilePreview,
   removeWorktree,
+  applyHunk,
   revertFile,
   searchWorkspaceFiles,
   stageFile,
@@ -932,6 +933,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('git:unstage', (_e, cwd: string, filePath: string) => unstageFile(cwd, filePath));
   ipcMain.handle('git:revert', (_e, cwd: string, filePath: string, status?: string) =>
     revertFile(cwd, filePath, status)
+  );
+  ipcMain.handle(
+    'git:applyHunk',
+    (_e, cwd: string, filePath: string, hunkIndex: number, hunkHeader: string, action: 'stage' | 'revert') =>
+      applyHunk(cwd, filePath, hunkIndex, hunkHeader, action)
   );
   ipcMain.handle('git:worktrees', (_e, cwd: string) => listWorktrees(cwd));
   ipcMain.handle('fs:listDirectory', (_e, rootDir: string, relDir?: string) =>
