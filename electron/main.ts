@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, screen, session, shell, Tray } from 'electron';
-import type { AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, PermissionRequest, Project, Thread, ThreadMode } from '@shared/types';
+import type { ActiveRunningThreadSummary, AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, PermissionRequest, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
   createWorktree,
@@ -29,6 +29,7 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let billingWindow: BrowserWindow | null = null;
 let isQuitting = false;
+let forceQuitConfirmed = false;
 let store: AppStore;
 let acpManager: AcpSessionManager;
 let terminalManager: TerminalManager;
@@ -80,6 +81,54 @@ function showAndFocusMainWindow(): void {
   mainWindow.focus();
 }
 
+function forceQuitApp(): void {
+  forceQuitConfirmed = true;
+  isQuitting = true;
+  app.quit();
+}
+
+function requestAppQuit(): void {
+  const activeThreads: ActiveRunningThreadSummary[] = acpManager?.getActiveRunningThreads() || [];
+  if (activeThreads.length === 0) {
+    forceQuitApp();
+    return;
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    showAndFocusMainWindow();
+    sendToRenderer('app:confirmQuit', { activeThreads });
+    return;
+  }
+
+  const lines = activeThreads
+    .slice(0, 5)
+    .map((t) => {
+      const stateLabel =
+        t.status === 'waiting-approval'
+          ? '等待权限审批'
+          : t.status === 'compacting'
+            ? '正在压缩上下文'
+            : '正在执行任务';
+      const queueSuffix = t.queuedCount > 0 ? `（另有 ${t.queuedCount} 条排队消息）` : '';
+      return `• 「${t.title}」— ${stateLabel}${queueSuffix}`;
+    })
+    .join('\n');
+  const extra = activeThreads.length > 5 ? `\n…等共 ${activeThreads.length} 个会话` : '';
+  const choice = dialog.showMessageBoxSync({
+    type: 'warning',
+    buttons: ['继续运行', '终止任务并退出'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: 'Kiro Code — 任务正在运行',
+    message: `当前有 ${activeThreads.length} 个会话任务正在运行，确认退出 Kiro Code？`,
+    detail: `${lines}${extra}\n\n退出将立即终止正在执行的任务。`,
+  });
+  if (choice === 1) {
+    forceQuitApp();
+  }
+}
+
 function createSystemTray(): void {
   if (tray) return;
   const iconPath = getAppIconPath();
@@ -103,8 +152,7 @@ function createSystemTray(): void {
     {
       label: '退出 Kiro Code',
       click: () => {
-        isQuitting = true;
-        app.quit();
+        requestAppQuit();
       },
     },
   ]);
@@ -920,6 +968,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('win:isMaximized', () => Boolean(mainWindow?.isMaximized()));
   ipcMain.handle('win:close', () => mainWindow?.close());
+  ipcMain.handle('app:confirmForceQuit', () => {
+    forceQuitApp();
+  });
 }
 
 if (gotSingleInstanceLock) {
@@ -1044,7 +1095,16 @@ if (gotSingleInstanceLock) {
     });
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    if (!forceQuitConfirmed) {
+      const activeThreads = acpManager?.getActiveRunningThreads() || [];
+      if (activeThreads.length > 0) {
+        event.preventDefault();
+        isQuitting = false;
+        requestAppQuit();
+        return;
+      }
+    }
     isQuitting = true;
     acpManager?.disposeAll();
     terminalManager?.disposeAll();

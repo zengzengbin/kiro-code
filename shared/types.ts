@@ -416,3 +416,10 @@ export interface KiroLoginEvent {
   authUrl?: string;
   userCode?: string;
 }
+
+export interface ActiveRunningThreadSummary {
+  threadId: string;
+  title: string;
+  status: 'running' | 'waiting-approval' | 'compacting';
+  queuedCount: number;
+}

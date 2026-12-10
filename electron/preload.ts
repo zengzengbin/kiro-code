@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  ActiveRunningThreadSummary,
   AppSettings,
   CleanupResult,
   GitStatusSummary,
@@ -118,6 +119,7 @@ export interface KiroDesktopApi {
   windowMaximizeToggle: () => Promise<boolean>;
   windowIsMaximized: () => Promise<boolean>;
   windowClose: () => Promise<void>;
+  confirmForceQuit: () => Promise<void>;
 
   // Event Subscriptions
   onThreadEvent: (handler: (event: ThreadStreamEvent) => void) => () => void;
@@ -127,6 +129,7 @@ export interface KiroDesktopApi {
   onFocusThread: (handler: (threadId: string) => void) => () => void;
   onUsageSynced: (handler: (summary: UsageSummary) => void) => () => void;
   onWindowMaximizedChange: (handler: (maximized: boolean) => void) => () => void;
+  onConfirmQuit: (handler: (payload: { activeThreads: ActiveRunningThreadSummary[] }) => void) => () => void;
 }
 
 const api: KiroDesktopApi = {
@@ -190,6 +193,7 @@ const api: KiroDesktopApi = {
   windowMaximizeToggle: () => ipcRenderer.invoke('win:maximizeToggle'),
   windowIsMaximized: () => ipcRenderer.invoke('win:isMaximized'),
   windowClose: () => ipcRenderer.invoke('win:close'),
+  confirmForceQuit: () => ipcRenderer.invoke('app:confirmForceQuit'),
 
   onThreadEvent: (handler) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: ThreadStreamEvent) => handler(payload);
@@ -225,6 +229,14 @@ const api: KiroDesktopApi = {
     const listener = (_event: Electron.IpcRendererEvent, maximized: boolean) => handler(maximized);
     ipcRenderer.on('win:maximized', listener);
     return () => ipcRenderer.removeListener('win:maximized', listener);
+  },
+  onConfirmQuit: (handler) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { activeThreads: ActiveRunningThreadSummary[] }
+    ) => handler(payload);
+    ipcRenderer.on('app:confirmQuit', listener);
+    return () => ipcRenderer.removeListener('app:confirmQuit', listener);
   },
 };
 

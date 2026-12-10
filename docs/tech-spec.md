@@ -35,13 +35,13 @@
    - Node 24 / npm 11 默认拦截未声明的 postinstall 脚本，已在 `package.json` 声明 `allowScripts` 并配合 `npmmirror` 镜像加速 Electron 二进制下载。
 5. **桌面级驻留与官方余额同步**：
    - 启动通过 `app.requestSingleInstanceLock()` 强制单实例，重复双击自动唤起已有窗口。
-   - 右上角关闭按钮默认 `hide()` 静默最小化至 Windows 系统托盘（不弹通知），仅托盘右键「退出 Kiro Code」真正退出。
+   - 右上角关闭按钮默认 `hide()` 静默最小化至 Windows 系统托盘（不弹通知），仅托盘右键「退出 Kiro Code」真正退出；退出前若存在运行中/待审批/排队/压缩中的任务则拦截并唤起窗口弹出二次确认（主窗口不可用时降级原生警告框）。
    - 主窗口首次按主屏工作区约 72%×80% 居中打开（1000–1360 × 660–860 区间），之后读取 `userData/window-state.json` 恢复上次大小/位置/最大化（不在任何屏幕内则回退默认）；`ready-to-show` 后再显示避免白屏闪烁。
    - 新会话的模型、思考强度、权限模式取自 `settings.defaultModel / defaultEffortLevel / defaultPermissionMode`，用户在会话或首页切换时自动回写，即“记住上次选择”。
    - 模型列表按用户约定仅保留 Claude 5.5 系列（`opus`/`sonnet`/`haiku`）；额度同步通过持久化 `persist:kiro-billing` 窗口抓取 `app.kiro.dev` 基础套餐与 Bonus Credits 赠送包，并与 ACP 每轮消耗联动扣减。
 6. **低耗三方模型会话自动命名（仿 `agy-title`）**：
    - 独立后台进程在空临时目录启动 `kiro-cli acp --agent-engine v3 --workspace-trust untrusted`，优先使用最低倍率三方模型 `qwen3-coder-next`（0.05x）并降级至 `claude-haiku-5.5`（0.06x），强制 `effortLevel: low`，不污染主会话上下文。
-   - 严格清洗为 `emoji 对象｜目标`（≤22 字），过滤寒暄、达标后稳定不再乱改，手动重命名后加 `titleLocked` 锁防止覆盖。
+   - 严格清洗为 `emoji 对象｜目标`（≤22 字，支持对象/目标内部空格），过滤寒暄、单会话首次达标即止避免重复冷启动扣费，手动重命名加 `titleLocked` 锁，`/clear` 重置未锁定会话时恢复首次自动命名。
 7. **ACP 引擎固定 v3 与会话续接**：
    - kiro-cli 3.10.0 起默认不再是 v3 引擎，且 `--workspace-trust` 仅 v3 支持，裸传会直接退出码 2；主会话与命名进程一律显式传 `--agent-engine v3`。
    - 进程重启（应用重开、异常退出、空闲回收）时用线程保存的 `acpSessionId` 调 `session/load` 续接上下文，失败回退 `session/new`；加载期间丢弃回放的历史消息、工具更新及 `turn_completion`（仅放行 `context_usage` 以还原最新上下文占用），避免时间线重复与历史积分重算。`/clear` 会清空 `acpSessionId`、压缩计数与上下文快照以开新会话。

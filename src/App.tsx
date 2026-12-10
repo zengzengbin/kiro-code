@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, FileDiff, FolderTree, PanelRightClose } from 'lucide-react';
+import { AlertTriangle, Bot, FileDiff, FolderTree, PanelRightClose } from 'lucide-react';
+import type { ActiveRunningThreadSummary } from '@shared/types';
 import { Composer } from '@/components/Composer';
 import { DiffPanel } from '@/components/DiffPanel';
 import { FilesPanel } from '@/components/FilesPanel';
@@ -190,6 +191,8 @@ export const App: React.FC = () => {
     invert: true,
   });
 
+  const [quitConfirmThreads, setQuitConfirmThreads] = useState<ActiveRunningThreadSummary[] | null>(null);
+
   useEffect(() => {
     void bootstrap();
     const offThread = window.kiroApi.onThreadEvent((ev) => {
@@ -204,11 +207,15 @@ export const App: React.FC = () => {
     const offUsageSynced = window.kiroApi.onUsageSynced(() => {
       void refreshUsageSummary();
     });
+    const offConfirmQuit = window.kiroApi.onConfirmQuit(({ activeThreads }) => {
+      setQuitConfirmThreads(activeThreads);
+    });
     return () => {
       offThread();
       offOpenUsage();
       offFocusThread();
       offUsageSynced();
+      offConfirmQuit();
     };
   }, [bootstrap, handleStreamEvent, setUsageModalOpen, refreshUsageSummary]);
 
@@ -230,6 +237,11 @@ export const App: React.FC = () => {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && quitConfirmThreads) {
+        e.preventDefault();
+        setQuitConfirmThreads(null);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         setRightPanelOpen(!useAppStore.getState().rightPanelOpen);
@@ -243,7 +255,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setSidebarOpen, setRightPanelOpen, setTerminalOpen]);
+  }, [quitConfirmThreads, setSidebarOpen, setRightPanelOpen, setTerminalOpen]);
 
   if (!initialized) {
     return (
@@ -417,6 +429,98 @@ export const App: React.FC = () => {
       {loginModalOpen && <LoginModal />}
       {usageModalOpen && <UsageModal />}
       {storageModalOpen && <StorageModal />}
+
+      {quitConfirmThreads && quitConfirmThreads.length > 0 && (
+        <div
+          className="apple-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4 backdrop-blur-xs dark:bg-black/55"
+          onClick={() => setQuitConfirmThreads(null)}
+        >
+          <div
+            className="apple-modal-panel w-full max-w-md rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  当前有 {quitConfirmThreads.length} 个任务正在运行，确认退出？
+                </h3>
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                  退出 Kiro Code 将立即终止正在执行的任务。你也可以隐藏到系统托盘，让任务在后台继续运行并在完成时通知你。
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-3.5 max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] p-2">
+              {quitConfirmThreads.map((item) => {
+                const statusText =
+                  item.status === 'waiting-approval'
+                    ? '等待审批'
+                    : item.status === 'compacting'
+                      ? '压缩上下文'
+                      : '运行中';
+                const dotClass =
+                  item.status === 'waiting-approval'
+                    ? 'bg-amber-500'
+                    : 'animate-pulse bg-[var(--accent-tint)]';
+                return (
+                  <button
+                    key={item.threadId}
+                    type="button"
+                    onClick={() => {
+                      setQuitConfirmThreads(null);
+                      void useAppStore.getState().selectThread(item.threadId);
+                    }}
+                    title="点击跳转到该会话"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+                      <span className="truncate font-medium text-[var(--text-primary)]">{item.title}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                      {statusText}
+                      {item.queuedCount > 0 ? ` · +${item.queuedCount} 排队` : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQuitConfirmThreads(null)}
+                className="apple-press rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuitConfirmThreads(null);
+                  void window.kiroApi.windowClose();
+                }}
+                className="apple-press rounded-xl border border-[var(--border-color)] bg-[var(--bg-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                隐藏到托盘运行
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuitConfirmThreads(null);
+                  void window.kiroApi.confirmForceQuit();
+                }}
+                className="apple-press rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-rose-700"
+              >
+                终止任务并退出
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

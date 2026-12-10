@@ -18,6 +18,7 @@ vi.mock('electron', () => ({
 }));
 
 import { AppStore } from '../electron/storage/store';
+import { AcpSessionManager } from '../electron/acp/manager';
 
 describe('parseUnifiedDiff', () => {
   it('parses hunks, additions, deletions, and line numbers accurately', () => {
@@ -214,5 +215,68 @@ describe('parseWhoamiOutput', () => {
       provider: 'Google',
     });
     expect(parseWhoamiOutput('Logged in with Builder ID')).toEqual({ email: null, provider: 'Builder ID' });
+  });
+});
+
+describe('AcpSessionManager active running thread detection for quit guard', () => {
+  it('returns empty when idle and summarizes running/waiting-approval/queued threads accurately', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-quit-guard-'));
+    try {
+      const store = new AppStore(tmp);
+      const now = Date.now();
+      store.upsertThread({
+        id: 't1',
+        projectId: 'p1',
+        title: '🚀 桌面客户端｜打包构建',
+        cwd: tmp,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'running',
+        createdAt: now,
+        updatedAt: now,
+      });
+      store.upsertThread({
+        id: 't2',
+        projectId: 'p1',
+        title: '💬 闲置会话｜已完成',
+        cwd: tmp,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const mgr = new AcpSessionManager(store, () => {});
+      expect(mgr.getActiveRunningThreads()).toEqual([]);
+
+      const runtimes = (mgr as unknown as { runtimes: Map<string, Record<string, unknown>> }).runtimes;
+      runtimes.set('t1', {
+        client: { dispose: () => {}, isAlive: true },
+        running: true,
+        autoCompacting: false,
+        queue: [{ id: 'q1', threadId: 't1', text: '继续', createdAt: now }],
+      });
+      runtimes.set('t2', {
+        client: { dispose: () => {}, isAlive: true },
+        running: false,
+        autoCompacting: false,
+        queue: [],
+      });
+
+      expect(mgr.getActiveRunningThreads()).toEqual([
+        {
+          threadId: 't1',
+          title: '🚀 桌面客户端｜打包构建',
+          status: 'running',
+          queuedCount: 1,
+        },
+      ]);
+
+      mgr.disposeAll();
+      expect(mgr.getActiveRunningThreads()).toEqual([]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

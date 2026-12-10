@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type {
+  ActiveRunningThreadSummary,
   ImageAttachment,
   ImageAttachmentInput,
   KiroModelOption,
@@ -547,11 +548,17 @@ export class AcpSessionManager {
   async compactSession(threadId: string): Promise<boolean> {
     const rt = this.runtimes.get(threadId);
     if (!rt?.client.isAlive) return false;
-    const ok = await rt.client.compactSession();
-    if (ok) {
-      this.recordCompaction(threadId, rt);
+    const prevCompacting = rt.autoCompacting;
+    rt.autoCompacting = true;
+    try {
+      const ok = await rt.client.compactSession();
+      if (ok) {
+        this.recordCompaction(threadId, rt);
+      }
+      return ok;
+    } finally {
+      rt.autoCompacting = prevCompacting;
     }
-    return ok;
   }
 
   private maybeScheduleAutoTitle(threadId: string, latestUserText: string): void {
@@ -801,6 +808,28 @@ export class AcpSessionManager {
       rt.client.dispose();
       this.runtimes.delete(threadId);
     }
+  }
+
+  getActiveRunningThreads(): ActiveRunningThreadSummary[] {
+    const active: ActiveRunningThreadSummary[] = [];
+    for (const [threadId, rt] of this.runtimes.entries()) {
+      const hasPendingPerm = this.getPendingPermissions(threadId).length > 0;
+      const isBusy = rt.running || rt.autoCompacting || hasPendingPerm || rt.queue.length > 0;
+      if (!isBusy) continue;
+      const thread = this.store.getThread(threadId);
+      const status: ActiveRunningThreadSummary['status'] = hasPendingPerm
+        ? 'waiting-approval'
+        : rt.autoCompacting && !rt.running
+          ? 'compacting'
+          : 'running';
+      active.push({
+        threadId,
+        title: thread?.title || '未命名会话',
+        status,
+        queuedCount: rt.queue.length,
+      });
+    }
+    return active;
   }
 
   disposeAll(): void {
