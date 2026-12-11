@@ -49,3 +49,4 @@
 8. **子 Agent 事件归属与上下文占用权威校准**：
    - 子 Agent 委派在 V3 ACP 中以父级 `tool_call`（`_meta.kiro.kind: "agent-subtask"` + `agentSubtaskId`）发起，其内部工具调用、思考与中间文本流均携带同一 `agentSubtaskId`，权限请求携带 `_meta.kiro.requester.subagent`；主进程将其统一收敛归组，防止污染主对话气泡。
    - Kiro `context_usage` 中 `usagePercentage` 来自模型 API 真实 `input_tokens`（含工具输出与思考块），而 `breakdown.*.tokens` 仅统计部分纯文本且在流式工具调用中途缺省；客户端统一以 `usagePercentage × modelMaxTokens` 为总占用权威基准（差额归入 `toolResults` 明细），并将最新快照静默持久化至 `Thread`（不改动 `updatedAt`），旧会话首次打开自动通过 `session/load` 按需回填。
+   - 实测 `kiro-cli 3.10.0` ACP 协议在 `context_usage`、`turn_completion` 与 `session/prompt` 响应中均未透出 `cachedReadTokens` / `cacheReadInputTokens` 等缓存 Token 数（仅在后端生效并反映于单轮 `credits` 折减）；客户端改为在上下文弹窗补充展示「最近一轮积分与耗时」（排除后台自动命名消耗），不做不可靠的反推估算。

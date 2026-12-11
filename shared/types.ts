@@ -45,6 +45,10 @@ export interface Thread {
   autoTitled?: boolean;
   acpSessionId?: string;
   creditsUsed?: number;
+  /** Most recent conversation turn's credit usage (excludes background auto-title calls) */
+  lastTurnCredits?: number;
+  /** Most recent conversation turn's elapsed time in milliseconds */
+  lastTurnElapsedMs?: number;
   /** Number of times context compaction has occurred in this session */
   compactionCount?: number;
   /** Last known context occupancy snapshot persisted across restarts & idle ACP process recycles */

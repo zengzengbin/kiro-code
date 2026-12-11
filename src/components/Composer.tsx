@@ -162,6 +162,23 @@ function formatCtxWindow(tokens?: number): string {
   return `${Math.round(tokens / 1000)}K`;
 }
 
+export function formatTurnCredits(credits?: number): string {
+  if (credits === undefined || !Number.isFinite(credits)) return '0.000';
+  if (credits === 0) return '0';
+  if (credits < 0.01) return credits.toFixed(4);
+  return credits.toFixed(3);
+}
+
+export function formatTurnElapsed(ms?: number): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSecs = Math.round(ms / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
 function formatModelLabel(m: KiroModelOption): string {
   const tags: string[] = [];
   if (typeof m.rateMultiplier === 'number') tags.push(`${m.rateMultiplier}x`);
@@ -1537,9 +1554,34 @@ export const Composer: React.FC = () => {
                   )}
 
                   <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-color)] pt-2.5">
-                    <span className="text-[10.5px] text-[var(--text-muted)]">
-                      本会话已耗 <span className="font-mono font-medium text-[var(--text-primary)]">{(activeThread.creditsUsed || 0).toFixed(3)}</span> 积分
-                    </span>
+                    <div className="space-y-0.5 text-[10.5px] text-[var(--text-muted)]">
+                      {(activeThread.lastTurnCredits !== undefined || activeThread.lastTurnElapsedMs !== undefined) && (
+                        <div>
+                          最近一轮{' '}
+                          {activeThread.lastTurnCredits !== undefined && (
+                            <span className="font-mono font-medium text-[var(--text-primary)]">
+                              {formatTurnCredits(activeThread.lastTurnCredits)}
+                            </span>
+                          )}
+                          {activeThread.lastTurnCredits !== undefined && ' 积分'}
+                          {activeThread.lastTurnElapsedMs !== undefined && (
+                            <>
+                              {activeThread.lastTurnCredits !== undefined ? ' · ' : ''}
+                              <span className="font-mono font-medium text-[var(--text-primary)]">
+                                {formatTurnElapsed(activeThread.lastTurnElapsedMs)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <div>
+                        本会话累计{' '}
+                        <span className="font-mono font-medium text-[var(--text-primary)]">
+                          {formatTurnCredits(activeThread.creditsUsed || 0)}
+                        </span>{' '}
+                        积分
+                      </div>
+                    </div>
                     <button
                       type="button"
                       disabled={isCompacting || isRunning}

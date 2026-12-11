@@ -213,8 +213,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       initial.projects[0] ||
       null;
 
+    const latestTurnByThread = new Map<string, { credits: number; elapsedMs?: number }>();
+    for (const rec of initial.usageRecords || []) {
+      if (latestTurnByThread.has(rec.threadId)) continue;
+      if (rec.modelId.includes('(自动命名)')) continue;
+      latestTurnByThread.set(rec.threadId, { credits: rec.credits, elapsedMs: rec.elapsedMs });
+    }
+    const hydratedThreads = initial.threads.map((t) => {
+      if (t.lastTurnCredits !== undefined || t.lastTurnElapsedMs !== undefined) return t;
+      const latest = latestTurnByThread.get(t.id);
+      if (!latest) return t;
+      return {
+        ...t,
+        lastTurnCredits: latest.credits,
+        ...(latest.elapsedMs !== undefined ? { lastTurnElapsedMs: latest.elapsedMs } : {}),
+      };
+    });
+
     const seededContextUsage: Record<string, ThreadContextUsage | null> = {};
-    for (const t of initial.threads) {
+    for (const t of hydratedThreads) {
       if (t.contextUsage) {
         seededContextUsage[t.id] = t.contextUsage;
       }
@@ -228,7 +245,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({
       initialized: true,
       projects: initial.projects,
-      threads: initial.threads,
+      threads: hydratedThreads,
       timelines: initial.timelines,
       threadContextUsage: seededContextUsage,
       settings: initial.settings,
@@ -733,7 +750,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return {
         threads: s.threads.map((t) =>
           t.id === threadId
-            ? { ...t, compactionCount: 0, ...(!t.titleLocked ? { title: '新会话', autoTitled: false } : {}) }
+            ? {
+                ...t,
+                compactionCount: 0,
+                lastTurnCredits: undefined,
+                lastTurnElapsedMs: undefined,
+                ...(!t.titleLocked ? { title: '新会话', autoTitled: false } : {}),
+              }
             : t
         ),
         threadContextUsage: { ...s.threadContextUsage, [threadId]: null },
@@ -983,14 +1006,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     if (type === 'credit_usage') {
-      const { threadCredits, usageSummary } = payload as {
+      const { turnCredits, elapsedMs, isConversationTurn, threadCredits, usageSummary } = payload as {
         turnCredits: number;
+        elapsedMs?: number;
+        isConversationTurn?: boolean;
         threadCredits: number;
         usageSummary: UsageSummary;
       };
       set((s) => ({
         usageSummary,
-        threads: s.threads.map((t) => (t.id === threadId ? { ...t, creditsUsed: threadCredits } : t)),
+        threads: s.threads.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                creditsUsed: threadCredits,
+                ...(isConversationTurn
+                  ? {
+                      lastTurnCredits: turnCredits,
+                      ...(elapsedMs !== undefined ? { lastTurnElapsedMs: elapsedMs } : {}),
+                    }
+                  : {}),
+              }
+            : t
+        ),
       }));
       return;
     }

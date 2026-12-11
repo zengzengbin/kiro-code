@@ -325,6 +325,12 @@ export class AppStore {
     const thread = this.getThread(record.threadId);
     if (thread) {
       thread.creditsUsed = Number(((thread.creditsUsed || 0) + record.credits).toFixed(4));
+      if (!record.modelId.includes('(自动命名)')) {
+        thread.lastTurnCredits = Number(record.credits.toFixed(5));
+        if (typeof record.elapsedMs === 'number' && Number.isFinite(record.elapsedMs) && record.elapsedMs >= 0) {
+          thread.lastTurnElapsedMs = Math.round(record.elapsedMs);
+        }
+      }
       thread.updatedAt = Date.now();
     }
     this.scheduleSave();

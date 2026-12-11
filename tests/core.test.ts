@@ -12,6 +12,7 @@ import {
   parseWhoamiOutput,
 } from '../electron/kiro/discovery';
 import { parseUnifiedDiff } from '../src/utils/diffParser';
+import { formatTurnCredits, formatTurnElapsed } from '../src/components/Composer';
 
 vi.mock('electron', () => ({
   app: { getPath: () => os.tmpdir() },
@@ -464,6 +465,73 @@ describe('AcpSessionManager compaction concurrency guard and status flow', () =>
       rt.running = true;
       expect(await mgr.compactSession('t-cmp')).toEqual({ ok: false, reason: 'busy' });
       expect(compactCallCount).toBe(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('last-turn credits and elapsed time tracking', () => {
+  it('persists lastTurnCredits and lastTurnElapsedMs for conversation turns while ignoring auto-title calls', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-last-turn-test-'));
+    try {
+      const store = new AppStore(tmp);
+      const now = Date.now();
+      store.upsertThread({
+        id: 't-turn',
+        projectId: 'p1',
+        title: '缓存感知测试',
+        cwd: tmp,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      store.recordCreditUsage({
+        id: 'r1',
+        threadId: 't-turn',
+        threadTitle: '缓存感知测试',
+        modelId: 'claude-sonnet-5.5',
+        credits: 0.01407,
+        elapsedMs: 7100,
+        timestamp: now,
+      });
+      expect(store.getThread('t-turn')?.lastTurnCredits).toBeCloseTo(0.01407, 5);
+      expect(store.getThread('t-turn')?.lastTurnElapsedMs).toBe(7100);
+
+      // Background auto-title credit record must NOT overwrite conversation turn stats
+      store.recordCreditUsage({
+        id: 'r2',
+        threadId: 't-turn',
+        threadTitle: '缓存感知测试',
+        modelId: 'claude-haiku-5.5 (自动命名)',
+        credits: 0.0004,
+        timestamp: now + 100,
+      });
+      expect(store.getThread('t-turn')?.lastTurnCredits).toBeCloseTo(0.01407, 5);
+      expect(store.getThread('t-turn')?.lastTurnElapsedMs).toBe(7100);
+
+      // Subsequent cached turn updates both values
+      store.recordCreditUsage({
+        id: 'r3',
+        threadId: 't-turn',
+        threadTitle: '缓存感知测试',
+        modelId: 'claude-sonnet-5.5',
+        credits: 0.00145,
+        elapsedMs: 2813,
+        timestamp: now + 200,
+      });
+      expect(store.getThread('t-turn')?.lastTurnCredits).toBeCloseTo(0.00145, 5);
+      expect(store.getThread('t-turn')?.lastTurnElapsedMs).toBe(2813);
+
+      expect(formatTurnCredits(0)).toBe('0');
+      expect(formatTurnCredits(0.00146)).toBe('0.0015');
+      expect(formatTurnCredits(0.01407)).toBe('0.014');
+      expect(formatTurnElapsed(850)).toBe('850ms');
+      expect(formatTurnElapsed(2813)).toBe('2.8s');
+      expect(formatTurnElapsed(75_200)).toBe('1m 15s');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

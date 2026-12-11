@@ -471,6 +471,8 @@ export class AcpSessionManager {
       acpSessionId: undefined,
       compactionCount: 0,
       contextUsage: undefined,
+      lastTurnCredits: undefined,
+      lastTurnElapsedMs: undefined,
       ...(shouldResetTitle ? { title: '新会话', autoTitled: false } : {}),
     });
     this.store.clearTimeline(threadId);
@@ -1255,9 +1257,14 @@ export class AcpSessionManager {
       }
 
       if (metaKind === 'turn_completion' && Array.isArray(kiroMeta.promptTurnSummaries)) {
+        if (rt?.client.isReplayingHistory) return;
         const summaries = kiroMeta.promptTurnSummaries as Array<Record<string, unknown>>;
         const creditEntry = summaries.find((s) => /credit/i.test(String(s.unit || s.unitPlural || '')));
         const turnCredits = typeof creditEntry?.usage === 'number' ? creditEntry.usage : 0;
+        const elapsedMs =
+          typeof kiroMeta.elapsedTime === 'number' && Number.isFinite(kiroMeta.elapsedTime) && kiroMeta.elapsedTime >= 0
+            ? Math.round(kiroMeta.elapsedTime)
+            : undefined;
         if (turnCredits > 0) {
           const thread = this.store.getThread(threadId);
           const record = {
@@ -1266,7 +1273,7 @@ export class AcpSessionManager {
             threadTitle: thread?.title || '未命名会话',
             modelId: thread?.modelId || this.store.getSettings().defaultModel || 'auto',
             credits: Number(turnCredits.toFixed(5)),
-            elapsedMs: typeof kiroMeta.elapsedTime === 'number' ? kiroMeta.elapsedTime : undefined,
+            elapsedMs,
             timestamp: Date.now(),
           };
           this.store.recordCreditUsage(record);
@@ -1276,7 +1283,23 @@ export class AcpSessionManager {
             type: 'credit_usage',
             payload: {
               turnCredits: record.credits,
+              elapsedMs,
+              isConversationTurn: true,
               threadCredits: updatedThread?.creditsUsed || record.credits,
+              usageSummary: this.store.getUsageSummary(),
+            },
+          });
+        } else if (elapsedMs !== undefined) {
+          this.store.updateThread(threadId, { lastTurnElapsedMs: elapsedMs });
+          const updatedThread = this.store.getThread(threadId);
+          this.emit({
+            threadId,
+            type: 'credit_usage',
+            payload: {
+              turnCredits: 0,
+              elapsedMs,
+              isConversationTurn: true,
+              threadCredits: updatedThread?.creditsUsed || 0,
               usageSummary: this.store.getUsageSummary(),
             },
           });
