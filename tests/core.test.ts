@@ -178,6 +178,100 @@ describe('AppStore credit ledger and auto-archive/purge maintenance', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('restores archived threads cleanly and deletes both active and archived threads when deleting a project', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiro-archive-restore-test-'));
+    const dataDir = path.join(tmp, 'app-data');
+    const projectDir = path.join(tmp, 'my-project');
+    fs.mkdirSync(projectDir, { recursive: true });
+    const sourceFile = path.join(projectDir, 'index.ts');
+    fs.writeFileSync(sourceFile, 'export const ok = true;\n', 'utf8');
+
+    try {
+      const store = new AppStore(dataDir);
+      const now = Date.now();
+      store.upsertProject({
+        id: 'p-del',
+        name: 'my-project',
+        path: projectDir,
+        isGitRepo: false,
+        addedAt: now,
+      });
+      store.upsertProject({
+        id: 'p-keep',
+        name: 'keep-project',
+        path: path.join(tmp, 'keep-project'),
+        isGitRepo: false,
+        addedAt: now,
+      });
+
+      store.upsertThread({
+        id: 't-restore',
+        projectId: 'p-del',
+        title: 'Restore Me',
+        cwd: projectDir,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now - 1000,
+        updatedAt: now - 1000,
+      });
+      store.upsertThread({
+        id: 't-archived-del',
+        projectId: 'p-del',
+        title: 'Archived In Deleted Project',
+        cwd: projectDir,
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now - 2000,
+        updatedAt: now - 2000,
+      });
+      store.upsertTimelineItem('t-archived-del', {
+        id: 'msg-1',
+        kind: 'user',
+        text: 'hello',
+        createdAt: now - 2000,
+      });
+      store.upsertThread({
+        id: 't-other',
+        projectId: 'p-keep',
+        title: 'Other Project Thread',
+        cwd: path.join(tmp, 'keep-project'),
+        mode: 'local',
+        permissionMode: 'ask',
+        status: 'idle',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const archived = store.archiveThread('t-restore');
+      expect(archived?.archivedAt).toBeTypeOf('number');
+      store.archiveThread('t-archived-del');
+
+      const restored = store.restoreThread('t-restore');
+      expect(restored).toBeDefined();
+      expect(restored?.archivedAt).toBeUndefined();
+      expect('archivedAt' in (restored || {})).toBe(false);
+      expect(store.getThread('t-restore')?.archivedAt).toBeUndefined();
+
+      store.flush();
+      const reloaded = new AppStore(dataDir);
+      expect(reloaded.getThread('t-restore')?.archivedAt).toBeUndefined();
+      expect(reloaded.getThread('t-archived-del')?.archivedAt).toBeTypeOf('number');
+
+      reloaded.deleteProject('p-del');
+      reloaded.flush();
+      expect(reloaded.getProjects().map((p) => p.id)).toEqual(['p-keep']);
+      expect(reloaded.getThread('t-restore')).toBeUndefined();
+      expect(reloaded.getThread('t-archived-del')).toBeUndefined();
+      expect(reloaded.getTimeline('t-archived-del')).toEqual([]);
+      expect(reloaded.getThread('t-other')).toBeDefined();
+      expect(fs.readFileSync(sourceFile, 'utf8')).toBe('export const ok = true;\n');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('agy-title style session auto-naming helpers', () => {

@@ -428,10 +428,13 @@ export class AppStore {
   }
 
   restoreThread(threadId: string): Thread | undefined {
-    const existing = this.getThread(threadId);
-    if (!existing) return undefined;
-    const { archivedAt: _removed, ...rest } = existing;
-    return this.upsertThread({ ...rest, updatedAt: Date.now() });
+    const idx = this.state.threads.findIndex((t) => t.id === threadId);
+    if (idx < 0) return undefined;
+    const { archivedAt: _removed, ...rest } = this.state.threads[idx];
+    const restored: Thread = { ...rest, updatedAt: Date.now() };
+    this.state.threads[idx] = restored;
+    this.scheduleSave();
+    return restored;
   }
 
   runAutoArchive(days: number): Thread[] {
