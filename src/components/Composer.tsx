@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import type { ImageAttachmentInput, KiroModelOption, PermissionMode, SlashCommand } from '@shared/types';
 import { useAppStore } from '@/store/useAppStore';
+import {
+  applySlashTrigger,
+  filterSlashCommands,
+  findSlashTrigger,
+  insertSlashAtCursor,
+  mergeDraftInjection,
+} from '@/utils/slashTrigger';
 
 const MAX_IMAGES_PER_PROMPT = 6;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -209,63 +216,60 @@ const SOURCE_BADGE: Record<SlashCommand['source'], { label: string; cls: string 
   builtin: { label: '内置', cls: 'bg-[var(--bg-subtle)] text-[var(--text-muted)]' },
 };
 
-/** Leading `/query` with no whitespace yet → the query (possibly empty); otherwise null. */
-function getSlashQuery(text: string): string | null {
-  const m = text.match(/^\/([^\s]*)$/);
-  return m ? m[1] : null;
-}
-
-function filterSlashCommands(commands: SlashCommand[], query: string | null): SlashCommand[] {
-  if (query === null) return [];
-  const q = query.toLowerCase();
-  return commands
-    .filter((c) => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
-    .slice(0, 12);
-}
-
 const SlashPopover: React.FC<{
   items: SlashCommand[];
   selectedIndex: number;
   onHover: (idx: number) => void;
   onPick: (cmd: SlashCommand) => void;
-}> = ({ items, selectedIndex, onHover, onPick }) => (
-  <div
-    style={{ ['--popover-origin' as string]: 'bottom left' }}
-    className="apple-popover apple-glass absolute bottom-full left-0 right-0 z-30 mb-2.5 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95"
-  >
-    <div className="flex items-center justify-between border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
-      <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-        <Sparkles className="h-3 w-3" />
-        <span>Kiro 技能与斜杠命令</span>
-      </span>
-      <span>↑↓ 选择 · Tab/Enter 确认</span>
+}> = ({ items, selectedIndex, onHover, onPick }) => {
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex, items.length]);
+
+  return (
+    <div
+      style={{ ['--popover-origin' as string]: 'bottom left' }}
+      className="apple-popover apple-glass absolute bottom-full left-0 right-0 z-30 mb-2.5 overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)]/95"
+    >
+      <div className="flex items-center justify-between border-b border-[var(--border-color)] bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+        <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+          <Sparkles className="h-3 w-3" />
+          <span>Kiro 技能与斜杠命令 ({items.length})</span>
+        </span>
+        <span>↑↓ 选择 · Tab/Enter 确认 · 可连续 / 叠加技能</span>
+      </div>
+      <div className="max-h-64 overflow-y-auto p-1">
+        {items.map((cmd, idx) => {
+          const badge = SOURCE_BADGE[cmd.source];
+          const selected = idx === selectedIndex;
+          return (
+            <button
+              key={`${cmd.source}-${cmd.name}`}
+              ref={(el) => {
+                itemRefs.current[idx] = el;
+              }}
+              type="button"
+              onMouseEnter={() => onHover(idx)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onPick(cmd)}
+              className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="font-mono font-semibold text-[var(--text-primary)]">/{cmd.name}</span>
+                <span className="truncate text-[11.5px] text-[var(--text-secondary)]">{cmd.description}</span>
+              </div>
+              <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
-    <div className="max-h-64 overflow-y-auto p-1">
-      {items.map((cmd, idx) => {
-        const badge = SOURCE_BADGE[cmd.source];
-        const selected = idx === selectedIndex;
-        return (
-          <button
-            key={`${cmd.source}-${cmd.name}`}
-            type="button"
-            onMouseEnter={() => onHover(idx)}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onPick(cmd)}
-            className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition ${
-              selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="font-mono font-semibold text-[var(--text-primary)]">/{cmd.name}</span>
-              <span className="truncate text-[11.5px] text-[var(--text-secondary)]">{cmd.description}</span>
-            </div>
-            <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>{badge.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  </div>
-);
+  );
+};
 
 /** Keep ONLY Claude 5.5 series models per user preference (thread-reported metadata wins). */
 function getClaude55Models(globalModels: KiroModelOption[], threadScoped: KiroModelOption[]): KiroModelOption[] {
@@ -327,7 +331,10 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
   const showToast = useAppStore((s) => s.showToast);
   const settings = useAppStore((s) => s.settings);
   const globalModels = useAppStore((s) => s.globalModels);
+  const projects = useAppStore((s) => s.projects);
+  const refreshResources = useAppStore((s) => s.refreshResources);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const activeProject = useMemo(() => projects.find((p) => p.id === projectId) || null, [projects, projectId]);
   const models = getClaude55Models(globalModels, []);
   const selectedModel = models.find((m) => m.id === settings.defaultModel) || models[0];
   const effortOptions =
@@ -337,11 +344,14 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
       ? settings.defaultEffortLevel
       : selectedModel?.defaultEffortLevel || effortOptions[0];
   const [text, setText] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [dismissedSlashKey, setDismissedSlashKey] = useState<string | null>(null);
   const [images, setImages] = useState<PendingImage[]>([]);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const retriedResourceKeyRef = useRef<string | null>(null);
 
   const appendImageFiles = async (files: File[]) => {
     const added = await readImageFilesToPending(files, images.length, (m) => showToast(m, 'error'));
@@ -356,29 +366,86 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
     () => localSlashCommands.filter((c) => c.source !== 'builtin'),
     [localSlashCommands]
   );
-  const slashQuery = getSlashQuery(text);
-  const filteredSlash = useMemo(() => filterSlashCommands(homeSlashCommands, slashQuery), [homeSlashCommands, slashQuery]);
+  const rawSlashMatch = useMemo(() => findSlashTrigger(text, cursorPos), [text, cursorPos]);
+  const slashKey = rawSlashMatch ? `${rawSlashMatch.start}:${rawSlashMatch.query}` : null;
+  const slashMatch = slashKey && slashKey !== dismissedSlashKey ? rawSlashMatch : null;
+  const filteredSlash = useMemo(
+    () => filterSlashCommands(homeSlashCommands, slashMatch ? slashMatch.query : null, { allowBuiltin: false }),
+    [homeSlashCommands, slashMatch]
+  );
   const [slashIndex, setSlashIndex] = useState(0);
+
   useEffect(() => {
     setSlashIndex(0);
-  }, [slashQuery]);
+  }, [slashKey]);
+
+  useEffect(() => {
+    if (dismissedSlashKey && slashKey !== dismissedSlashKey) {
+      setDismissedSlashKey(null);
+    }
+  }, [slashKey, dismissedSlashKey]);
+
+  // Self-heal if resources haven't loaded yet when opening a new project or typing `/`
+  useEffect(() => {
+    const projectPath = activeProject?.path;
+    if (!projectPath) return;
+    if (homeSlashCommands.length === 0) {
+      const retryKey = `${projectPath}:${slashMatch ? 'slash' : 'mount'}`;
+      if (retriedResourceKeyRef.current !== retryKey) {
+        retriedResourceKeyRef.current = retryKey;
+        void refreshResources(projectPath);
+      }
+    }
+  }, [activeProject?.path, homeSlashCommands.length, slashMatch, refreshResources]);
+
+  const syncCursorFromEl = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    setCursorPos(el.selectionStart ?? el.value.length);
+  };
+
   const applySlashCommand = (cmd: SlashCommand) => {
-    setText(`/${cmd.name} `);
-    textareaRef.current?.focus();
+    const activeMatch = slashMatch ?? findSlashTrigger(text, cursorPos);
+    if (!activeMatch) return;
+    const next = applySlashTrigger(text, activeMatch, cmd.name);
+    setText(next.text);
+    setCursorPos(next.cursor);
+    setDismissedSlashKey(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.cursor, next.cursor);
+    });
+  };
+
+  const handleInsertSlash = () => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? text.length;
+    const next = insertSlashAtCursor(text, pos);
+    setText(next.text);
+    setCursorPos(next.cursor);
+    setDismissedSlashKey(null);
+    requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(next.cursor, next.cursor);
+    });
   };
 
   useEffect(() => {
     textareaRef.current?.focus();
   }, [projectId]);
 
-  // Starter prompt / skill pill clicked on the home page: fill the box for editing instead of sending
+  // Starter prompt / skill pill clicked on the home page: fill or append to the box for editing
   const injection = useAppStore((s) => s.composerDraftInjection);
   const consumeInjection = useAppStore((s) => s.consumeComposerInjection);
   useEffect(() => {
     if (!injection) return;
     setText((prev) => {
-      if (!prev.trim() || injection.startsWith('/') || !injection.startsWith('@')) return injection;
-      return `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${injection}`;
+      const next = mergeDraftInjection(prev, injection);
+      setCursorPos(next.length);
+      return next;
     });
     consumeInjection();
     setTimeout(() => {
@@ -386,6 +453,7 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
       if (!el) return;
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
+      setCursorPos(el.value.length);
     }, 20);
   }, [injection, consumeInjection]);
 
@@ -427,38 +495,8 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
 
   return (
     <div className="shrink-0 px-6 sm:px-10 pb-5 pt-1.5">
-      <div
-        style={{ boxShadow: 'var(--shadow-composer)' }}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
-            e.preventDefault();
-            setIsDraggingImage(true);
-          }
-        }}
-        onDragLeave={() => setIsDraggingImage(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDraggingImage(false);
-          const dropped = Array.from(e.dataTransfer.files || []);
-          if (dropped.length > 0) void appendImageFiles(dropped);
-        }}
-        className={`apple-glass relative mx-auto max-w-[760px] rounded-[20px] border bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)] ${
-          isDraggingImage ? 'border-[var(--accent-tint)] ring-2 ring-[var(--accent-tint)]/20' : 'border-[var(--border-color)]'
-        }`}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            const picked = Array.from(e.target.files || []);
-            e.target.value = '';
-            if (picked.length > 0) void appendImageFiles(picked);
-          }}
-        />
-        {filteredSlash.length > 0 && (
+      <div className="relative mx-auto max-w-[760px]">
+        {slashMatch !== null && filteredSlash.length > 0 && (
           <SlashPopover
             items={filteredSlash}
             selectedIndex={slashIndex}
@@ -466,126 +504,173 @@ const HomeComposer: React.FC<{ projectId: string }> = ({ projectId }) => {
             onPick={applySlashCommand}
           />
         )}
-        <ImagePreviewStrip images={images} onRemove={(id) => setImages((prev) => prev.filter((x) => x.id !== id))} />
-        <textarea
-          ref={textareaRef}
-          rows={2}
-          value={text}
-          disabled={busy}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            const imgFiles = extractClipboardImageFiles(e.clipboardData);
-            if (imgFiles.length > 0) {
-              const hasText = Boolean(e.clipboardData?.getData('text/plain'));
-              if (!hasText) e.preventDefault();
-              void appendImageFiles(imgFiles);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (filteredSlash.length > 0) {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                const step = e.key === 'ArrowDown' ? 1 : -1;
-                setSlashIndex((i) => (i + step + filteredSlash.length) % filteredSlash.length);
-                return;
-              }
-              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                e.preventDefault();
-                applySlashCommand(filteredSlash[slashIndex] ?? filteredSlash[0]);
-                return;
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setText('');
-                return;
-              }
-            }
-            if (e.key === 'Enter' && !e.shiftKey) {
+        <div
+          style={{ boxShadow: 'var(--shadow-composer)' }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
               e.preventDefault();
-              void handleSubmit();
+              setIsDraggingImage(true);
             }
           }}
-          placeholder="描述要完成的任务，输入 / 调用技能，支持粘贴或拖入图片…"
-          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-        />
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-0.5">
-          {/* New-thread defaults: remembered from the last choice */}
-          <div className="flex flex-wrap items-center gap-1">
+          onDragLeave={() => setIsDraggingImage(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingImage(false);
+            const dropped = Array.from(e.dataTransfer.files || []);
+            if (dropped.length > 0) void appendImageFiles(dropped);
+          }}
+          className={`apple-glass rounded-[20px] border bg-[var(--bg-composer)] transition-colors focus-within:border-[var(--border-strong)] ${
+            isDraggingImage ? 'border-[var(--accent-tint)] ring-2 ring-[var(--accent-tint)]/20' : 'border-[var(--border-color)]'
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (picked.length > 0) void appendImageFiles(picked);
+            }}
+          />
+          <ImagePreviewStrip images={images} onRemove={(id) => setImages((prev) => prev.filter((x) => x.id !== id))} />
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={text}
+            disabled={busy}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onClick={(e) => syncCursorFromEl(e.currentTarget)}
+            onKeyUp={(e) => syncCursorFromEl(e.currentTarget)}
+            onSelect={(e) => syncCursorFromEl(e.currentTarget)}
+            onPaste={(e) => {
+              const imgFiles = extractClipboardImageFiles(e.clipboardData);
+              if (imgFiles.length > 0) {
+                const hasText = Boolean(e.clipboardData?.getData('text/plain'));
+                if (!hasText) e.preventDefault();
+                void appendImageFiles(imgFiles);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (slashMatch !== null && filteredSlash.length > 0) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  const step = e.key === 'ArrowDown' ? 1 : -1;
+                  setSlashIndex((i) => (i + step + filteredSlash.length) % filteredSlash.length);
+                  return;
+                }
+                if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                  e.preventDefault();
+                  applySlashCommand(filteredSlash[slashIndex] ?? filteredSlash[0]);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setDismissedSlashKey(slashKey);
+                  return;
+                }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSubmit();
+              }
+            }}
+            placeholder="描述要完成的任务，输入 / 调用技能（可叠加多个），支持粘贴或拖入图片…"
+            className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-0.5">
+            {/* New-thread defaults: remembered from the last choice */}
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={handleInsertSlash}
+                title="调用 Kiro 技能（支持连续输入 / 叠加多个）"
+                className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Slash className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">技能</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="添加图片（也支持 Ctrl+V 粘贴截图或拖入图片）"
+                className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">图片</span>
+              </button>
+              <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
+              <label
+                className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--bg-subtle)]/80 px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                title={`新会话使用的模型：${selectedModel ? formatModelLabel(selectedModel) : ''}`}
+              >
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span className="whitespace-nowrap">{formatCompactModelPill(selectedModel)}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                <select
+                  value={selectedModel?.id}
+                  onChange={(e) => void updateSettings({ defaultModel: e.target.value })}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                      {formatModelLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label
+                className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                title="模型推理思考深度"
+              >
+                <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span className="whitespace-nowrap">{EFFORT_LABELS[currentEffort] || currentEffort}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                <select
+                  value={currentEffort}
+                  onChange={(e) => void updateSettings({ defaultEffortLevel: e.target.value })}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {effortOptions.map((lvl) => (
+                    <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                      {EFFORT_LABELS[lvl] || lvl}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                <span className="whitespace-nowrap">{PERMISSION_LABELS[settings.defaultPermissionMode]}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                <select
+                  value={settings.defaultPermissionMode}
+                  onChange={(e) => void updateSettings({ defaultPermissionMode: e.target.value as PermissionMode })}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {(Object.keys(PERMISSION_LABELS) as PermissionMode[]).map((mode) => (
+                    <option key={mode} value={mode} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                      {PERMISSION_LABELS[mode]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title="添加图片（也支持 Ctrl+V 粘贴截图或拖入图片）"
-              className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              disabled={(!text.trim() && images.length === 0) || busy}
+              onClick={() => void handleSubmit()}
+              title="发送 (Enter)"
+              className="apple-press flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
             >
-              <ImagePlus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">图片</span>
+              <ArrowUp className="h-3.5 w-3.5" />
             </button>
-            <div className="mx-0.5 h-3.5 w-px bg-[var(--border-color)]" />
-            <label
-              className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--bg-subtle)]/80 px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-              title={`新会话使用的模型：${selectedModel ? formatModelLabel(selectedModel) : ''}`}
-            >
-              <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-              <span className="whitespace-nowrap">{formatCompactModelPill(selectedModel)}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-              <select
-                value={selectedModel?.id}
-                onChange={(e) => void updateSettings({ defaultModel: e.target.value })}
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                    {formatModelLabel(m)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              title="模型推理思考深度"
-            >
-              <Gauge className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-              <span className="whitespace-nowrap">{EFFORT_LABELS[currentEffort] || currentEffort}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-              <select
-                value={currentEffort}
-                onChange={(e) => void updateSettings({ defaultEffortLevel: e.target.value })}
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              >
-                {effortOptions.map((lvl) => (
-                  <option key={lvl} value={lvl} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                    {EFFORT_LABELS[lvl] || lvl}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="apple-press relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
-              <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-              <span className="whitespace-nowrap">{PERMISSION_LABELS[settings.defaultPermissionMode]}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-              <select
-                value={settings.defaultPermissionMode}
-                onChange={(e) => void updateSettings({ defaultPermissionMode: e.target.value as PermissionMode })}
-                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              >
-                {(Object.keys(PERMISSION_LABELS) as PermissionMode[]).map((mode) => (
-                  <option key={mode} value={mode} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                    {PERMISSION_LABELS[mode]}
-                  </option>
-                ))}
-              </select>
-            </label>
           </div>
-          <button
-            type="button"
-            disabled={(!text.trim() && images.length === 0) || busy}
-            onClick={() => void handleSubmit()}
-            title="发送 (Enter)"
-            className="apple-press flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-bg)] text-[var(--accent-fg)] shadow-2xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
     </div>
@@ -607,6 +692,7 @@ export const Composer: React.FC = () => {
     compactingThreads,
     composerDraftInjection,
     consumeComposerInjection,
+    refreshResources,
     sendPrompt,
     cancelTurn,
     removeQueuedPrompt,
@@ -620,6 +706,8 @@ export const Composer: React.FC = () => {
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
   const [text, setText] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [dismissedSlashKey, setDismissedSlashKey] = useState<string | null>(null);
   const [images, setImages] = useState<PendingImage[]>([]);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -634,6 +722,7 @@ export const Composer: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ctxBtnRef = useRef<HTMLButtonElement>(null);
   const ctxPopoverRef = useRef<HTMLDivElement>(null);
+  const retriedThreadResourceRef = useRef<string | null>(null);
 
   useEffect(() => {
     setImages([]);
@@ -685,12 +774,18 @@ export const Composer: React.FC = () => {
   useEffect(() => {
     if (!composerDraftInjection) return;
     setText((prev) => {
-      if (!prev.trim()) return composerDraftInjection;
-      if (composerDraftInjection.startsWith('/')) return composerDraftInjection;
-      return `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${composerDraftInjection}`;
+      const next = mergeDraftInjection(prev, composerDraftInjection);
+      setCursorPos(next.length);
+      return next;
     });
     consumeComposerInjection();
-    setTimeout(() => textareaRef.current?.focus(), 20);
+    setTimeout(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      setCursorPos(el.value.length);
+    }, 20);
   }, [composerDraftInjection, consumeComposerInjection]);
 
   // Auto-resize textarea
@@ -710,13 +805,40 @@ export const Composer: React.FC = () => {
     return Array.from(map.values());
   }, [localSlashCommands, acpSlashCommands, activeThread]);
 
-  // Detect leading `/` command popup
-  const slashMatch = getSlashQuery(text);
-  const filteredSlash = useMemo(() => filterSlashCommands(allSlashCommands, slashMatch), [slashMatch, allSlashCommands]);
+  // Detect cursor-aware `/command` popup (supports multiple `/skill` triggers in one prompt)
+  const rawSlashMatch = useMemo(() => findSlashTrigger(text, cursorPos), [text, cursorPos]);
+  const slashKey = rawSlashMatch ? `${rawSlashMatch.start}:${rawSlashMatch.query}` : null;
+  const slashMatch = slashKey && slashKey !== dismissedSlashKey ? rawSlashMatch : null;
+  const filteredSlash = useMemo(
+    () =>
+      filterSlashCommands(allSlashCommands, slashMatch ? slashMatch.query : null, {
+        allowBuiltin: Boolean(slashMatch?.atStart),
+      }),
+    [slashMatch, allSlashCommands]
+  );
 
   useEffect(() => {
     setSlashIndex(0);
-  }, [slashMatch]);
+  }, [slashKey]);
+
+  useEffect(() => {
+    if (dismissedSlashKey && slashKey !== dismissedSlashKey) {
+      setDismissedSlashKey(null);
+    }
+  }, [slashKey, dismissedSlashKey]);
+
+  // Self-heal if local skills haven't loaded when entering a thread or typing `/`
+  useEffect(() => {
+    if (!activeThread) return;
+    const hasNonBuiltin = localSlashCommands.some((c) => c.source !== 'builtin');
+    if (!hasNonBuiltin) {
+      const retryKey = `${activeThread.cwd}:${slashMatch ? 'slash' : 'mount'}`;
+      if (retriedThreadResourceRef.current !== retryKey) {
+        retriedThreadResourceRef.current = retryKey;
+        void refreshResources(activeThread.cwd);
+      }
+    }
+  }, [activeThread, localSlashCommands, slashMatch, refreshResources]);
 
   // Detect `@file` mention at end of text
   useEffect(() => {
@@ -805,18 +927,54 @@ export const Composer: React.FC = () => {
     setCustomCtxInputK('');
   };
 
+  const syncCursorFromEl = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    setCursorPos(el.selectionStart ?? el.value.length);
+  };
+
   const applySlashCommand = (cmd: SlashCommand) => {
-    if (cmd.source === 'builtin') {
+    const activeMatch = slashMatch ?? findSlashTrigger(text, cursorPos);
+    if (cmd.source === 'builtin' && activeMatch?.atStart) {
       setText('');
+      setCursorPos(0);
+      setDismissedSlashKey(null);
       void sendPrompt(activeThread.id, `/${cmd.name}`);
       return;
     }
-    setText(`/${cmd.name} `);
-    textareaRef.current?.focus();
+    if (!activeMatch) return;
+    const next = applySlashTrigger(text, activeMatch, cmd.name);
+    setText(next.text);
+    setCursorPos(next.cursor);
+    setDismissedSlashKey(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.cursor, next.cursor);
+    });
+  };
+
+  const handleInsertSlash = () => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? text.length;
+    const next = insertSlashAtCursor(text, pos);
+    setText(next.text);
+    setCursorPos(next.cursor);
+    setDismissedSlashKey(null);
+    requestAnimationFrame(() => {
+      const target = textareaRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(next.cursor, next.cursor);
+    });
   };
 
   const applyMentionFile = (relPath: string) => {
-    setText((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${relPath} `));
+    setText((prev) => {
+      const next = prev.replace(/(^|\s)@[^\s@]*$/, `$1@${relPath} `);
+      setCursorPos(next.length);
+      return next;
+    });
     setMentionQuery(null);
     textareaRef.current?.focus();
   };
@@ -835,6 +993,8 @@ export const Composer: React.FC = () => {
           }))
         : undefined;
     setText('');
+    setCursorPos(0);
+    setDismissedSlashKey(null);
     setImages([]);
     void sendPrompt(activeThread.id, trimmed, payloadImages);
   };
@@ -855,12 +1015,12 @@ export const Composer: React.FC = () => {
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault();
-        applySlashCommand(filteredSlash[slashIndex]);
+        applySlashCommand(filteredSlash[slashIndex] ?? filteredSlash[0]);
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        setText('');
+        setDismissedSlashKey(slashKey);
         return;
       }
     }
@@ -1009,7 +1169,13 @@ export const Composer: React.FC = () => {
             ref={textareaRef}
             rows={2}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onClick={(e) => syncCursorFromEl(e.currentTarget)}
+            onKeyUp={(e) => syncCursorFromEl(e.currentTarget)}
+            onSelect={(e) => syncCursorFromEl(e.currentTarget)}
             onPaste={(e) => {
               const imgFiles = extractClipboardImageFiles(e.clipboardData);
               if (imgFiles.length > 0) {
@@ -1024,7 +1190,7 @@ export const Composer: React.FC = () => {
                 ? '正在压缩上下文，请稍等… 继续输入将加入发送队列，压缩完成后自动执行'
                 : isRunning
                   ? 'Kiro 正在执行，继续输入可加入发送队列…'
-                  : '向 Kiro 下达开发指令… 输入 / 调用技能、@ 引用文件，或粘贴/拖入图片'
+                  : '向 Kiro 下达开发指令… 输入 / 调用技能（可叠加多个）、@ 引用文件，或粘贴/拖入图片'
             }
             className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
@@ -1035,11 +1201,8 @@ export const Composer: React.FC = () => {
               {/* Quick / and @ triggers */}
               <button
                 type="button"
-                onClick={() => {
-                  setText('/');
-                  textareaRef.current?.focus();
-                }}
-                title="调用 Kiro 技能或斜杠命令 (/)"
+                onClick={handleInsertSlash}
+                title="调用 Kiro 技能或斜杠命令（支持连续输入 / 叠加多个）"
                 className="apple-press flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Slash className="h-3.5 w-3.5" />

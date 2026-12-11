@@ -4,6 +4,7 @@ import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkGfm from 'remark-gfm';
 import hljs from 'highlight.js';
 import { Check, Copy } from 'lucide-react';
+import { classifyExternalUrl } from '@shared/externalUrl';
 
 function CodeBlock({ className, children }: { className?: string; children: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
@@ -58,6 +59,34 @@ export const MarkdownContent: React.FC<{ content: string }> = React.memo(({ cont
         // remark-cjk-friendly: let **加粗** work next to Chinese punctuation (CommonMark flanking rule fix)
         remarkPlugins={[remarkGfm, remarkCjkFriendly]}
         components={{
+          a({ href, children, title, ...props }) {
+            const urlKind = classifyExternalUrl(href);
+            const isWebOrMail = urlKind === 'web' || urlKind === 'mailto';
+            const isOpenable = isWebOrMail || urlKind === 'file';
+            return (
+              <a
+                {...props}
+                href={href}
+                title={title || href}
+                target={isWebOrMail ? '_blank' : undefined}
+                rel={isWebOrMail ? 'noopener noreferrer' : undefined}
+                className="cursor-pointer"
+                onClick={(e) => {
+                  if (!href) return;
+                  if (isOpenable) {
+                    e.preventDefault();
+                    void window.kiroApi?.openExternalUrl(href);
+                    return;
+                  }
+                  if (!href.trim().startsWith('#')) {
+                    e.preventDefault();
+                  }
+                }}
+              >
+                {children}
+              </a>
+            );
+          },
           code({ className, children, ...props }) {
             const text = String(children ?? '');
             const isBlock = Boolean(className) || text.includes('\n');

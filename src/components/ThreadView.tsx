@@ -415,10 +415,51 @@ function toAttachmentUrl(filePath: string): string {
   return `kiro-attachment://local?p=${encodeURIComponent(filePath)}`;
 }
 
+function renderUserTextWithSlashTokens(text: string, knownNames: Set<string>): React.ReactNode {
+  const regex = /(^|\s)(\/[a-zA-Z0-9_-]+)(?=\s|$)/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let leadingChain = true;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const leadWs = match[1];
+    const token = match[2];
+    const tokenStart = match.index + leadWs.length;
+    const between = text.slice(lastIndex, tokenStart);
+    if (between.trim().length > 0) {
+      leadingChain = false;
+    }
+    const name = token.slice(1);
+    const shouldBadge = leadingChain || knownNames.has(name);
+    if (!shouldBadge) {
+      continue;
+    }
+    if (tokenStart > lastIndex) {
+      parts.push(<React.Fragment key={`t-${lastIndex}`}>{text.slice(lastIndex, tokenStart)}</React.Fragment>);
+    }
+    parts.push(
+      <span
+        key={`s-${tokenStart}`}
+        className="inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]"
+      >
+        {token}
+      </span>
+    );
+    lastIndex = tokenStart + token.length;
+  }
+
+  if (parts.length === 0) return text;
+  if (lastIndex < text.length) {
+    parts.push(<React.Fragment key={`t-${lastIndex}`}>{text.slice(lastIndex)}</React.Fragment>);
+  }
+  return parts;
+}
+
 function UserBubble({ text, images }: { text: string; images?: ImageAttachment[] }) {
   const [lightboxImg, setLightboxImg] = useState<ImageAttachment | null>(null);
-  // Highlight leading /skill-name token like Codex
-  const slashMatch = text.match(/^(\/[a-zA-Z0-9_-]+)(\s+[\s\S]*)?$/);
+  const localSlashCommands = useAppStore((s) => s.localSlashCommands);
+  const knownSlashNames = useMemo(() => new Set(localSlashCommands.map((c) => c.name)), [localSlashCommands]);
 
   useEffect(() => {
     if (!lightboxImg) return;
@@ -451,18 +492,7 @@ function UserBubble({ text, images }: { text: string; images?: ImageAttachment[]
             ))}
           </div>
         )}
-        {text ? (
-          slashMatch ? (
-            <>
-              <span className="mr-1.5 inline-flex items-center rounded-md bg-[var(--accent-bg)] px-1.5 py-0.5 font-mono text-xs font-medium text-[var(--accent-fg)]">
-                {slashMatch[1]}
-              </span>
-              <span>{slashMatch[2]?.trimStart()}</span>
-            </>
-          ) : (
-            text
-          )
-        ) : null}
+        {text ? renderUserTextWithSlashTokens(text, knownSlashNames) : null}
       </div>
 
       {lightboxImg && (

@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, screen, session, shell, Tray } from 'electron';
+import { classifyExternalUrl } from '@shared/externalUrl';
 import type { ActiveRunningThreadSummary, AppSettings, BonusCreditPool, ImageAttachmentInput, KiroLoginEvent, KiroLoginMethod, PermissionMode, PermissionRequest, Project, Thread, ThreadMode } from '@shared/types';
 import { AcpSessionManager } from './acp/manager';
 import {
@@ -506,6 +507,36 @@ function saveWindowState(win: BrowserWindow): void {
   }
 }
 
+async function openExternalSafely(rawUrl: string): Promise<void> {
+  const trimmed = (rawUrl || '').trim();
+  const kind = classifyExternalUrl(trimmed);
+  if (kind === 'web' || kind === 'mailto') {
+    await shell.openExternal(trimmed);
+    return;
+  }
+  if (kind === 'file') {
+    try {
+      const localPath = fileURLToPath(trimmed);
+      shell.showItemInFolder(localPath);
+    } catch {
+      // Ignore malformed file:// URL
+    }
+  }
+}
+
+function isInternalAppUrl(targetUrl: string, devUrl?: string): boolean {
+  try {
+    const parsed = new URL(targetUrl);
+    if (devUrl) {
+      return parsed.origin === new URL(devUrl).origin;
+    }
+    const appIndex = new URL(pathToFileURL(path.join(__dirname, '../dist/index.html')).toString());
+    return parsed.protocol === 'file:' && parsed.pathname.toLowerCase() === appIndex.pathname.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function createWindow(): void {
   const iconPath = getAppIconPath();
   // First launch: moderate size relative to the work area (never full-screen on small/high-DPI laptops);
@@ -554,11 +585,18 @@ function createWindow(): void {
   mainWindow.setMenuBarVisibility(false);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    void openExternalSafely(url);
     return { action: 'deny' };
   });
 
-  // Native right-click Edit context menu (Cut / Copy / Paste / Select All) for inputs & text selections
+  // Prevent any in-app link click from hijacking and navigating the Electron window away from Kiro Code
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (isInternalAppUrl(url, devUrl)) return;
+    event.preventDefault();
+    void openExternalSafely(url);
+  });
+
+  // Native right-click context menu: inputs (Cut/Copy/Paste), links (Open in default browser / Copy URL), and text selections
   mainWindow.webContents.on('context-menu', (_event, params) => {
     const hasSelection = Boolean(params.selectionText && params.selectionText.trim().length > 0);
     if (params.isEditable) {
@@ -577,6 +615,40 @@ function createWindow(): void {
       menu.popup({ window: mainWindow ?? undefined });
       return;
     }
+
+    const linkUrl = (params.linkURL || '').trim();
+    const linkKind = classifyExternalUrl(linkUrl);
+    if (linkKind !== 'unsupported') {
+      const linkText = (params.linkText || '').trim();
+      const menuItems: Electron.MenuItemConstructorOptions[] = [
+        {
+          label: linkKind === 'file' ? '在文件资源管理器中显示' : '在默认浏览器中打开链接',
+          click: () => {
+            void openExternalSafely(linkUrl);
+          },
+        },
+        {
+          label: '复制链接地址',
+          click: () => {
+            clipboard.writeText(linkUrl);
+          },
+        },
+      ];
+      if (hasSelection) {
+        menuItems.push({ type: 'separator' }, { label: '复制选中文本', role: 'copy' });
+      } else if (linkText && linkText !== linkUrl) {
+        menuItems.push({
+          label: '复制链接文字',
+          click: () => {
+            clipboard.writeText(linkText);
+          },
+        });
+      }
+      const menu = Menu.buildFromTemplate(menuItems);
+      menu.popup({ window: mainWindow ?? undefined });
+      return;
+    }
+
     if (hasSelection) {
       const menu = Menu.buildFromTemplate([{ label: '复制', role: 'copy' }]);
       menu.popup({ window: mainWindow ?? undefined });
@@ -650,7 +722,7 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('os:openExternal', (_e, url: string) => shell.openExternal(url));
+  ipcMain.handle('os:openExternal', (_e, url: string) => openExternalSafely(url));
 
   ipcMain.handle('kiro:launchLogin', async (_e, method: KiroLoginMethod = 'google') => {
     const bin = findKiroBinary(store.getSettings().kiroBinaryPath);

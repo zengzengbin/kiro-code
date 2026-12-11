@@ -254,9 +254,14 @@ function parseFrontmatter(content: string): { name?: string; description?: strin
 function readSkillsFromDir(dir: string, scope: 'user' | 'project'): KiroSkill[] {
   const skills: KiroSkill[] = [];
   if (!fs.existsSync(dir)) return skills;
+  let entries: fs.Dirent[];
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return skills;
+  }
+  for (const entry of entries) {
+    try {
       const fullPath = path.join(dir, entry.name);
       let isDir = entry.isDirectory();
       if (!isDir && entry.isSymbolicLink()) {
@@ -289,9 +294,9 @@ function readSkillsFromDir(dir: string, scope: 'user' | 'project'): KiroSkill[] 
           filePath: fullPath,
         });
       }
+    } catch {
+      // Skip unreadable entry / broken symlink without dropping the rest of the skills
     }
-  } catch {
-    // ignore read errors
   }
   return skills;
 }
@@ -299,9 +304,15 @@ function readSkillsFromDir(dir: string, scope: 'user' | 'project'): KiroSkill[] 
 function readSteeringFromDir(dir: string, scope: 'user' | 'project'): SlashCommand[] {
   const items: SlashCommand[] = [];
   if (!fs.existsSync(dir)) return items;
+  let entries: fs.Dirent[];
   try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return items;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    try {
       const fullPath = path.join(dir, entry.name);
       const content = fs.readFileSync(fullPath, 'utf8');
       const fm = parseFrontmatter(content);
@@ -312,9 +323,9 @@ function readSteeringFromDir(dir: string, scope: 'user' | 'project'): SlashComma
         source: 'steering',
         filePath: fullPath,
       });
+    } catch {
+      // ignore single unreadable file
     }
-  } catch {
-    // ignore
   }
   return items;
 }
@@ -371,7 +382,10 @@ export function discoverKiroResources(projectCwd?: string): {
 
   if (projectCwd) {
     const projKiro = path.join(projectCwd, '.kiro');
-    skills.push(...readSkillsFromDir(path.join(projKiro, 'skills'), 'project'));
+    skills.push(
+      ...readSkillsFromDir(path.join(projectCwd, '.agents', 'skills'), 'project'),
+      ...readSkillsFromDir(path.join(projKiro, 'skills'), 'project')
+    );
     steering.push(...readSteeringFromDir(path.join(projKiro, 'steering'), 'project'));
     agents.push(...readAgentsFromDir(path.join(projKiro, 'agents'), 'project'));
   }

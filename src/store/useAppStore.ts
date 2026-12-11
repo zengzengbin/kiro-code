@@ -151,6 +151,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let resourcesReqSeq = 0;
 
 /** 自动刷新 Git 变更的防抖：Kiro 连续改文件时合并为一次（尾沿 300ms）。手动操作仍立即刷新。 */
 function scheduleGitRefresh(run: () => void, delayMs = 300): void {
@@ -219,6 +220,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
     }
 
+    const activeCwd = firstProject?.path;
+    // Load local skills/steering before marking initialized so `/` works immediately on first paint
+    const initialResourcesSeq = ++resourcesReqSeq;
+    const initialResources = await window.kiroApi.discoverResources(activeCwd).catch(() => null);
+
     set({
       initialized: true,
       projects: initial.projects,
@@ -228,13 +234,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       settings: initial.settings,
       activeProjectId: firstProject?.id || null,
       activeThreadId: null,
+      ...(initialResources && initialResourcesSeq === resourcesReqSeq
+        ? {
+            skills: initialResources.skills,
+            agents: initialResources.agents,
+            localSlashCommands: initialResources.slashCommands,
+          }
+        : {}),
     });
 
-    const activeCwd = firstProject?.path;
     await Promise.all([
       get().refreshKiroEnv(initial.settings.kiroBinaryPath),
       get().refreshModels(initial.settings.kiroBinaryPath),
-      get().refreshResources(activeCwd),
+      initialResources ? Promise.resolve() : get().refreshResources(activeCwd),
       get().refreshUsageSummary(),
       get().refreshStorageSummary(initial.settings.autoArchiveDays),
       activeCwd ? get().refreshGitStatus(activeCwd) : Promise.resolve(),
@@ -293,8 +305,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   refreshResources: async (cwd) => {
+    const reqSeq = ++resourcesReqSeq;
     try {
       const res = await window.kiroApi.discoverResources(cwd);
+      if (reqSeq !== resourcesReqSeq) return;
       set({
         skills: res.skills,
         agents: res.agents,
@@ -349,13 +363,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const remainingProjects = get().projects.filter((p) => p.id !== projectId);
     const remainingThreads = get().threads.filter((t) => t.projectId !== projectId);
     const nextThread = remainingThreads[0] || null;
+    const nextProject = remainingProjects.find((p) => p.id === (nextThread?.projectId || remainingProjects[0]?.id));
     set({
       projects: remainingProjects,
       threads: remainingThreads,
       activeProjectId: nextThread?.projectId || remainingProjects[0]?.id || null,
       activeThreadId: nextThread?.id || null,
     });
-    await get().refreshGitStatus(nextThread?.cwd);
+    await Promise.all([
+      get().refreshResources(nextThread?.cwd || nextProject?.path),
+      get().refreshGitStatus(nextThread?.cwd || nextProject?.path),
+    ]);
   },
 
   selectProject: (projectId) => {

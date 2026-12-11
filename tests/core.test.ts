@@ -77,10 +77,20 @@ describe('discoverKiroResources', () => {
         'utf8'
       );
 
+      const agentsSkillDir = path.join(tmp, '.agents', 'skills', 'doc-sync');
+      fs.mkdirSync(agentsSkillDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(agentsSkillDir, 'SKILL.md'),
+        '---\nname: doc-sync\ndescription: 同步文档\n---\n# Doc Sync\n',
+        'utf8'
+      );
+
       const res = discoverKiroResources(tmp);
       expect(res.skills.some((s) => s.name === 'code-review' && s.description === '执行严格代码审查')).toBe(true);
+      expect(res.skills.some((s) => s.name === 'doc-sync' && s.description === '同步文档')).toBe(true);
       expect(res.agents.some((a) => a.name === 'architect')).toBe(true);
       expect(res.slashCommands.some((c) => c.name === 'code-review' && c.source === 'skill')).toBe(true);
+      expect(res.slashCommands.some((c) => c.name === 'doc-sync' && c.source === 'skill')).toBe(true);
       expect(res.slashCommands.some((c) => c.name === 'ts-rules' && c.source === 'steering')).toBe(true);
       expect(res.slashCommands.some((c) => c.name === 'clear' && c.source === 'builtin')).toBe(true);
     } finally {
